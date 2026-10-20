@@ -454,7 +454,25 @@ export function Workout({ profile, onUpdateProfile }: Props) {
     const isQuick = selectedProgramId === 'quick';
     const program = isQuick ? null : programs.find((p) => p.id === (selectedProgramId || enrollment?.programId));
     const day = isQuick ? QUICK_DAY : program?.days.find((d) => d.id === selectedDayId);
-    if (!day) return null;
+    if (!day) {
+      // The open workout's library entry isn't here (started on another device, or
+      // the entry was since deleted). Say so and offer a way out, not a blank tab.
+      const loggedSets = Object.values(activeSession.sets).reduce((n, logs) => n + logs.length, 0);
+      return (
+        <div className="bg-surface rounded-2xl p-4 space-y-3">
+          <div className="text-sm font-medium">An unfinished workout can't be opened</div>
+          <p className="text-[0.6875rem] text-text-muted">
+            The workout it came from isn't on this device.{' '}
+            {loggedSets > 0
+              ? `Closing it discards the ${loggedSets} set${loggedSets === 1 ? '' : 's'} logged in it.`
+              : 'Nothing was logged in it yet.'}
+          </p>
+          <button onClick={handleCancel} className="btn-primary w-full text-sm">
+            Close It
+          </button>
+        </div>
+      );
+    }
     const previousSession = program ? getPreviousSession(program.id, day.id) : undefined;
     const lastPerformance = getLastPerformanceMap(day.exercises);
     const programDuration = program?.suggestedDurationWeeks || 0;

@@ -559,6 +559,11 @@ export async function gatherCoachData(profileId?: string): Promise<object> {
 
 // --- Sync (appDataFolder) ---
 
+// In-progress state that only makes sense on the device that created it. An open
+// workout (with its typed-in sets) or a running rest timer, restored on another
+// device, points at things that device may not have.
+const DEVICE_ONLY_KEYS = ['fitos-active-workout', 'fitos-active-workout-inputs', 'fitos-rest-timer'];
+
 export async function gatherAllData(googleEmail?: string): Promise<object> {
   const allProfiles = JSON.parse(localStorage.getItem('fitos-profiles') || '[]') as { id: string; googleEmail?: string }[];
   const profiles = googleEmail
@@ -604,6 +609,7 @@ export async function gatherProfilesData(profiles: { id: string }[]): Promise<Re
     'fitos-google-user',       // device-specific auth cache
     'fitos-last-synced',       // device-specific
     'fitos-last-backup',       // device-specific (when this device last saved a backup file)
+    ...DEVICE_ONLY_KEYS,
     'fitos-usda-key',          // sensitive API key
     'fitos-claude-key',        // sensitive API key
     'fitos-claude-enabled',    // tied to sensitive key
@@ -699,7 +705,8 @@ export async function restoreAllData(
   if (data.settings && typeof data.settings === 'object') {
     const s = data.settings as Record<string, string | null>;
     for (const [key, val] of Object.entries(s)) {
-      if (val != null && !SENSITIVE_KEYS.includes(key)) restoreItem(key, val);
+      // Device-only keys are skipped too: older payloads still carry them.
+      if (val != null && !SENSITIVE_KEYS.includes(key) && !DEVICE_ONLY_KEYS.includes(key)) restoreItem(key, val);
     }
   }
 
