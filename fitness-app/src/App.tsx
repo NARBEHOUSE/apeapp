@@ -12,6 +12,7 @@ import { Settings } from './pages/Settings';
 import { Privacy } from './pages/Privacy';
 import { ToastContainer } from './components/shared/Toast';
 import { GoogleAuthProvider, useGoogleAuth } from './contexts/GoogleAuthContext';
+import { LocalBackupProvider } from './contexts/LocalBackupContext';
 
 function AppContent() {
   const {
@@ -58,29 +59,31 @@ function AppContent() {
 
   return (
     <HashRouter>
-      <Layout profileName={activeProfile.name} onLogout={logout}>
-        <Routes>
-          <Route path="/dashboard" element={<Dashboard profile={activeProfile} onUpdateProfile={updateProfile} />} />
-          <Route path="/workout/*" element={<Workout profile={activeProfile} onUpdateProfile={updateProfile} />} />
-          <Route path="/nutrition" element={<Nutrition profile={activeProfile} onUpdateProfile={updateProfile} />} />
-          <Route path="/progress" element={<Progress profile={activeProfile} onUpdateProfile={updateProfile} />} />
-          <Route
-            path="/settings"
-            element={
-              <Settings
-                profile={activeProfile}
-                onUpdateProfile={updateProfile}
-                onSetMacroTargetHistory={setMacroTargetHistory}
-                profiles={profiles}
-                onDeleteProfile={deleteProfile}
-                onLogout={logout}
-              />
-            }
-          />
-          <Route path="/privacy" element={<Privacy />} />
-          <Route path="*" element={<Navigate to="/dashboard" replace />} />
-        </Routes>
-      </Layout>
+      <LocalBackupProvider profile={activeProfile}>
+        <Layout profileName={activeProfile.name} onLogout={logout}>
+          <Routes>
+            <Route path="/dashboard" element={<Dashboard profile={activeProfile} onUpdateProfile={updateProfile} />} />
+            <Route path="/workout/*" element={<Workout profile={activeProfile} onUpdateProfile={updateProfile} />} />
+            <Route path="/nutrition" element={<Nutrition profile={activeProfile} onUpdateProfile={updateProfile} />} />
+            <Route path="/progress" element={<Progress profile={activeProfile} onUpdateProfile={updateProfile} />} />
+            <Route
+              path="/settings"
+              element={
+                <Settings
+                  profile={activeProfile}
+                  onUpdateProfile={updateProfile}
+                  onSetMacroTargetHistory={setMacroTargetHistory}
+                  profiles={profiles}
+                  onDeleteProfile={deleteProfile}
+                  onLogout={logout}
+                />
+              }
+            />
+            <Route path="/privacy" element={<Privacy />} />
+            <Route path="*" element={<Navigate to="/dashboard" replace />} />
+          </Routes>
+        </Layout>
+      </LocalBackupProvider>
       <ToastContainer />
     </HashRouter>
   );

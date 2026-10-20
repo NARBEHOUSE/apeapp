@@ -23,6 +23,7 @@ import { getApiKey } from '../utils/apiKeyManager';
 import { daysSinceBackup } from '../utils/backupReminder';
 import { getMacroTargetsForDate, getFitnessGoalForDate, getTargetEffectiveDate } from '../utils/macroTargetHistory';
 import { useGoogleAuth } from '../contexts/GoogleAuthContext';
+import { useLocalBackup } from '../contexts/useLocalBackup';
 import { useCoach } from '../hooks/useCoach';
 import { CoachReviewCard } from '../components/dashboard/CoachReviewCard';
 
@@ -72,6 +73,9 @@ export default function Dashboard({ profile, onUpdateProfile }: DashboardProps) 
   const navigate = useNavigate();
   const { isSignedIn: googleSignedIn } = useGoogleAuth();
   const { pendingChanges, checkForCoachChanges, finalizeResponses, syncCoachFiles, myCoachRels } = useCoach();
+  const localBackup = useLocalBackup();
+  const backupDays = daysSinceBackup();
+  const backupOverdue = backupDays === null || backupDays >= 7;
 
   const [sessions, setSessions] = useState<WorkoutSession[]>([]);
   const [foodEntries, setFoodEntries] = useState<FoodEntry[]>([]);
@@ -695,19 +699,22 @@ export default function Dashboard({ profile, onUpdateProfile }: DashboardProps) 
       {/* Zero-macro food warning */}
       <ZeroMacroWarning profileId={profile.id} />
 
-      {/* Backup reminder — only for local-only profiles */}
-      {!googleSignedIn && (
+      {/* Backup reminder — only for local-only profiles without an automatic backup
+          folder. Google-linked profiles back up to Drive and never see it. */}
+      {localBackup.enabled && !localBackup.folderName && (
         <button
-          onClick={() => navigate('/settings', { state: { section: 'data' } })}
-          className="bg-surface rounded-2xl p-4 flex items-center gap-3 w-full text-left active:scale-[0.98] transition-transform"
+          onClick={() => (localBackup.folderSupported ? localBackup.chooseFolder() : localBackup.downloadBackup())}
+          className={`bg-surface rounded-2xl p-4 flex items-center gap-3 w-full text-left active:scale-[0.98] transition-transform ${backupOverdue ? 'border border-warning/40' : ''}`}
         >
-          <HardDrive size={16} className="text-accent-blue" />
+          <HardDrive size={16} className={backupOverdue ? 'text-warning' : 'text-accent-blue'} />
           <div className="flex-1 min-w-0">
-            <div className="text-sm font-medium">Back up your data</div>
+            <div className="text-sm font-medium">{localBackup.folderSupported ? 'Back up automatically' : 'Back up your data'}</div>
             <div className="text-[0.6875rem] text-text-muted">
-              {daysSinceBackup() === null
-                ? "You haven't backed up yet — your data lives only on this device"
-                : `Last backup was ${daysSinceBackup()} days ago`}
+              {localBackup.folderSupported
+                ? 'Pick a folder once and APE keeps a backup file there, safe from browser clean-ups.'
+                : backupDays === null
+                  ? 'Your data lives only in this browser. Tap to save a backup file.'
+                  : `Last backup was ${backupDays === 0 ? 'today' : `${backupDays} days ago`}. Tap to save a backup file.`}
             </div>
           </div>
           <ChevronRight size={14} className="text-text-muted" />

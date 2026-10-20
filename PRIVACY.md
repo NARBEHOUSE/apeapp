@@ -57,7 +57,7 @@ NARBE LLC does not collect any personal data, usage analytics, telemetry, crash 
 
 ## Data Deletion
 
-You can delete all your data at any time from within the app (Settings > Data Management > Clear All Data). This removes all locally stored data and, if signed in with Google, also deletes the "APE App" folder and all app-specific data from your Google Drive. After deletion, no data remains on your device or in your Google Drive from this application.
+You can delete all your data at any time from within the app (Settings > Data Management > Delete Account & All Data). This removes all data the app stores in your browser and, if signed in with Google, also deletes the "APE App" folder and all app-specific data from your Google Drive. Backup files you saved yourself, such as exports or files in a folder you chose for automatic backups, are yours and stay where you put them; delete them yourself if you no longer want them.
 
 ## Children's Privacy
 

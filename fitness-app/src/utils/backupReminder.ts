@@ -1,3 +1,5 @@
+import { today } from './dateHelpers';
+
 const LAST_BACKUP_KEY = 'fitos-last-backup';
 const REMINDER_INTERVAL_DAYS = 7;
 
@@ -6,7 +8,7 @@ export function getLastBackupDate(): string | null {
 }
 
 export function markBackupDone(): void {
-  localStorage.setItem(LAST_BACKUP_KEY, new Date().toISOString().split('T')[0]);
+  localStorage.setItem(LAST_BACKUP_KEY, today());
 }
 
 export function shouldShowBackupReminder(): boolean {

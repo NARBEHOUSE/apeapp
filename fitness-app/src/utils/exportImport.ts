@@ -4,6 +4,8 @@ import { saveFoodToHistory } from '../db/foodHistory';
 import { getRecipes, saveRecipe } from '../db/recipes';
 import { type WindowWithSavePicker, isPickerAbort } from './fileSystemAccess';
 import { clearCachedPhotoAnalysis } from './photoAnalysis';
+import { gatherProfilesData, restoreAllData } from './googleDrive';
+import { forgetBackupFolder } from './localBackup';
 import type { Program, FoodEntry, Profile } from '../types';
 
 export async function exportProgram(programId: string): Promise<string> {
@@ -193,33 +195,34 @@ export function importCustomFoods(jsonStr: string, profileId: string): { foods: 
   return { foods: foodCount, recipes: recipeCount };
 }
 
-export async function exportAllData(): Promise<string> {
-  const db = await getDB();
-  const [workoutSessions, foodEntries, measurements, programs] = await Promise.all([
-    db.getAll('workoutSessions'),
-    db.getAll('foodEntries'),
-    db.getAll('measurements'),
-    db.getAll('programs'),
-  ]);
-
-  const profiles = JSON.parse(localStorage.getItem('fitos-profiles') || '[]');
-  const settings = localStorage.getItem('fitos-settings');
-
-  const data = {
-    version: 1,
+// A complete backup file: every store, the food library and settings for the
+// chosen profiles (all of them by default), in the same shape Drive sync uses.
+// API keys and device-specific keys are left out, as they are from Drive.
+export async function buildBackup(includeProfile?: (p: Profile) => boolean): Promise<Record<string, unknown>> {
+  const allProfiles = JSON.parse(localStorage.getItem('fitos-profiles') || '[]') as Profile[];
+  const profiles = includeProfile ? allProfiles.filter(includeProfile) : allProfiles;
+  return {
+    _apeBackup: true,
+    version: 2,
     exportedAt: new Date().toISOString(),
-    profiles,
-    settings: settings ? JSON.parse(settings) : null,
-    workoutSessions,
-    foodEntries,
-    measurements,
-    programs: programs.filter((p) => !p.isBuiltIn),
+    ...(await gatherProfilesData(profiles)),
   };
-
-  return JSON.stringify(data, null, 2);
 }
 
-export async function downloadJSON(data: string, filename: string): Promise<void> {
+export async function exportAllData(includeProfile?: (p: Profile) => boolean): Promise<string> {
+  return JSON.stringify(await buildBackup(includeProfile), null, 2);
+}
+
+// Whether a backup holds any logged entries at all, so an automatic backup never
+// overwrites a good file with an empty app's contents.
+export function backupHasEntries(backup: Record<string, unknown>): boolean {
+  return ['workoutSessions', 'foodEntries', 'measurements', 'progressPhotos', 'checkIns', 'steps', 'water']
+    .some((store) => Array.isArray(backup[store]) && (backup[store] as unknown[]).length > 0);
+}
+
+// Resolves false when the user cancels the save picker, so callers don't record a
+// backup that never happened.
+export async function downloadJSON(data: string, filename: string): Promise<boolean> {
   const blob = new Blob([data], { type: 'application/json' });
 
   if ('showSaveFilePicker' in window) {
@@ -233,9 +236,9 @@ export async function downloadJSON(data: string, filename: string): Promise<void
       const writable = await handle.createWritable();
       await writable.write(blob);
       await writable.close();
-      return;
+      return true;
     } catch (e) {
-      if (isPickerAbort(e)) return;
+      if (isPickerAbort(e)) return false;
     }
   }
 
@@ -245,6 +248,7 @@ export async function downloadJSON(data: string, filename: string): Promise<void
   a.download = filename;
   a.click();
   URL.revokeObjectURL(url);
+  return true;
 }
 
 export async function importData(jsonStr: string, mode: 'merge' | 'replace'): Promise<void> {
@@ -252,6 +256,23 @@ export async function importData(jsonStr: string, mode: 'merge' | 'replace'): Pr
   if (!data.version) throw new Error('Invalid backup file');
 
   const db = await getDB();
+
+  // Version 2 files carry every store plus the food library and settings.
+  // Merge never deletes; the file's copy wins for entries in both.
+  if (data.version >= 2) {
+    if (mode === 'replace') {
+      await Promise.all(
+        (['workoutSessions', 'foodEntries', 'measurements', 'progressPhotos', 'checkIns', 'steps', 'water'] as const)
+          .map((store) => db.clear(store)),
+      );
+      for (const p of await db.getAll('programs')) {
+        if (!p.isBuiltIn) await db.delete('programs', p.id);
+      }
+      localStorage.setItem('fitos-profiles', '[]');
+    }
+    await restoreAllData(data);
+    return;
+  }
 
   if (mode === 'replace') {
     await db.clear('workoutSessions');
@@ -301,6 +322,11 @@ export async function importBackupProfiles(jsonStr: string): Promise<Profile[]> 
   const data = JSON.parse(jsonStr);
   if (!data.version || !data.profiles?.length) {
     throw new Error('Invalid backup file or no profiles found');
+  }
+
+  if (data.version >= 2) {
+    await restoreAllData(data);
+    return data.profiles as Profile[];
   }
 
   const db = await getDB();
@@ -371,6 +397,8 @@ export async function clearAllData(): Promise<void> {
     db.clear('progressPhotos'),
     db.clear('programs'),
     db.clear('checkIns'),
+    db.clear('steps'),
+    db.clear('water'),
   ]);
   // Remove ALL fitos-* keys from localStorage for a truly clean slate
   const keysToRemove = [];
@@ -379,6 +407,10 @@ export async function clearAllData(): Promise<void> {
     if (key && key.startsWith('fitos-')) keysToRemove.push(key);
   }
   for (const key of keysToRemove) localStorage.removeItem(key);
+  // Stop automatic backups into the chosen folder. Files already there are the
+  // user's own and stay put.
+  await forgetBackupFolder();
+  localStorage.removeItem('ape-local-backup-hash');
 }
 
 export async function exportCoachUpdate(

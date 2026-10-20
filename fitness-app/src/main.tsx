@@ -16,6 +16,10 @@ if (typeof crypto !== 'undefined' && typeof crypto.randomUUID !== 'function') {
   };
 }
 
+// Logged data lives in this browser first. Without persistent storage the browser
+// treats it as clearable cache and may wipe it when the device runs low on space.
+navigator.storage?.persist?.().catch(() => {});
+
 applyTheme();
 applyFontSize();
 listenForSystemThemeChange(() => {});

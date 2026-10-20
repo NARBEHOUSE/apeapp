@@ -34,6 +34,7 @@ export async function uploadSyncData(
   token: string,
   content: string,
   existingFileId?: string,
+  fileName = SYNC_FILE_NAME,
 ): Promise<string> {
   if (existingFileId) {
     const initRes = await driveRequest(
@@ -69,7 +70,7 @@ export async function uploadSyncData(
         'X-Upload-Content-Type': 'application/json',
         'X-Upload-Content-Length': String(new Blob([content]).size),
       },
-      body: JSON.stringify({ name: SYNC_FILE_NAME, parents: ['appDataFolder'] }),
+      body: JSON.stringify({ name: fileName, parents: ['appDataFolder'] }),
     },
   );
   const uploadUrl = initRes.headers.get('Location')!;
@@ -82,22 +83,66 @@ export async function uploadSyncData(
   return (await uploadRes.json()).id;
 }
 
+// --- Daily snapshots (appDataFolder) ---
+// The sync file only ever holds the latest state, so one bad upload would leave
+// Drive with no good copy. The first upload each day also files a dated snapshot,
+// keeping a month of history. Progress photos are left out to keep each one small
+// (the sync file still carries them).
+
+const SNAPSHOT_PREFIX = 'ape-sync-snapshot-';
+const SNAPSHOTS_KEPT = 30;
+
+export interface SyncSnapshot {
+  id: string;
+  date: string;
+}
+
+export async function listSyncSnapshots(token: string): Promise<SyncSnapshot[]> {
+  const q = encodeURIComponent(`name contains '${SNAPSHOT_PREFIX}'`);
+  const res = await driveRequest(
+    token,
+    `https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=${q}&fields=files(id,name)&orderBy=name desc&pageSize=100`,
+  );
+  const data = await res.json();
+  return (data.files || []).map((f: { id: string; name: string }) => ({
+    id: f.id,
+    date: f.name.slice(SNAPSHOT_PREFIX.length, SNAPSHOT_PREFIX.length + 10),
+  }));
+}
+
+export async function saveSyncSnapshot(token: string, data: object, date: string): Promise<void> {
+  const snapshot: Record<string, unknown> = { ...data };
+  delete snapshot.progressPhotos;
+  await uploadSyncData(token, JSON.stringify(snapshot), undefined, `${SNAPSHOT_PREFIX}${date}.json`);
+  try {
+    const snapshots = await listSyncSnapshots(token);
+    for (const old of snapshots.slice(SNAPSHOTS_KEPT)) {
+      await deleteSyncFile(token, old.id);
+    }
+  } catch (err) {
+    // Today's snapshot is saved; pruning just catches up next time.
+    console.error('Snapshot pruning failed:', err);
+  }
+}
+
 export async function deleteSyncFile(token: string, fileId: string): Promise<void> {
-  await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}`, {
-    method: 'DELETE',
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  await driveRequest(token, `https://www.googleapis.com/drive/v3/files/${fileId}`, { method: 'DELETE' });
 }
 
 export async function deleteAllAppData(token: string): Promise<void> {
-  // Delete appDataFolder files (sync data)
-  const res = await driveRequest(
-    token,
-    'https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&fields=files(id)&pageSize=100',
-  );
-  const data = await res.json();
-  for (const file of data.files || []) {
-    await deleteSyncFile(token, file.id);
+  // Delete appDataFolder files (sync data and snapshots), re-listing until none
+  // are left: anything that survives would be restored by the next sign-in.
+  for (let round = 0; ; round++) {
+    const res = await driveRequest(
+      token,
+      'https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&fields=files(id)&pageSize=100',
+    );
+    const files: { id: string }[] = (await res.json()).files || [];
+    if (files.length === 0) break;
+    if (round >= 5) throw new Error('Google Drive data could not be fully deleted');
+    for (const file of files) {
+      await deleteSyncFile(token, file.id);
+    }
   }
 
   // Delete the APE App root folder
@@ -513,12 +558,22 @@ export async function gatherCoachData(profileId?: string): Promise<object> {
 // --- Sync (appDataFolder) ---
 
 export async function gatherAllData(googleEmail?: string): Promise<object> {
-  const db = await getDB();
-
   const allProfiles = JSON.parse(localStorage.getItem('fitos-profiles') || '[]') as { id: string; googleEmail?: string }[];
   const profiles = googleEmail
     ? allProfiles.filter((p) => p.googleEmail === googleEmail)
     : allProfiles;
+  return {
+    _apeSync: true,
+    version: 2,
+    syncedAt: new Date().toISOString(),
+    ...(await gatherProfilesData(profiles)),
+  };
+}
+
+// Everything that belongs to `profiles`, in the shape restoreAllData reads back.
+// Shared by Drive sync and backup files.
+export async function gatherProfilesData(profiles: { id: string }[]): Promise<Record<string, unknown>> {
+  const db = await getDB();
   const profileIds = new Set(profiles.map((p) => p.id));
 
   const [allWorkouts, allFood, allMeasurements, allPhotos, allPrograms, allCheckIns, allSteps, allWater] = await Promise.all([
@@ -546,16 +601,23 @@ export async function gatherAllData(googleEmail?: string): Promise<object> {
     'fitos-active-profile',    // device-specific
     'fitos-google-user',       // device-specific auth cache
     'fitos-last-synced',       // device-specific
+    'fitos-last-backup',       // device-specific (when this device last saved a backup file)
     'fitos-usda-key',          // sensitive API key
     'fitos-claude-key',        // sensitive API key
     'fitos-claude-enabled',    // tied to sensitive key
   ]);
-  const settings: Record<string, string | null> = {};
+  // Sorted because localStorage doesn't promise a key order, and an unchanged device
+  // must serialize identically for GoogleAuthContext to tell it has nothing new.
+  const settingKeys: string[] = [];
   for (let i = 0; i < localStorage.length; i++) {
     const key = localStorage.key(i);
     if (key && key.startsWith('fitos-') && !SKIP_SYNC.has(key) && !key.startsWith('fitos-food-history-') && !key.startsWith('fitos-saved-meals-') && !key.startsWith('fitos-recipes-') && !key.startsWith('fitos-food-notes-') && !key.startsWith('fitos-meal-plans-')) {
-      settings[key] = localStorage.getItem(key);
+      settingKeys.push(key);
     }
+  }
+  const settings: Record<string, string | null> = {};
+  for (const key of settingKeys.sort()) {
+    settings[key] = localStorage.getItem(key);
   }
 
   const profileExtras: Record<string, Record<string, string | null>> = {};
@@ -570,9 +632,6 @@ export async function gatherAllData(googleEmail?: string): Promise<object> {
   }
 
   return {
-    _apeSync: true,
-    version: 2,
-    syncedAt: new Date().toISOString(),
     profiles,
     settings,
     profileExtras,
@@ -587,14 +646,34 @@ export async function gatherAllData(googleEmail?: string): Promise<object> {
   };
 }
 
-export async function restoreAllData(data: Record<string, unknown>, googleEmail?: string): Promise<void> {
+// `fillMissingOnly` (restoring a dated snapshot) brings back only what this device
+// lacks (entries, profiles, settings), so it can't roll back anything changed
+// since the snapshot was taken.
+export async function restoreAllData(
+  data: Record<string, unknown>,
+  options: { fillMissingOnly?: boolean } = {},
+): Promise<void> {
   const db = await getDB();
+  const fillMissingOnly = options.fillMissingOnly ?? false;
+  const restoreItem = (key: string, value: string) => {
+    if (fillMissingOnly && localStorage.getItem(key) !== null) return;
+    localStorage.setItem(key, value);
+  };
 
   if (data.profiles && Array.isArray(data.profiles)) {
-    const existingProfiles = JSON.parse(localStorage.getItem('fitos-profiles') || '[]') as { id: string; googleEmail?: string }[];
-    // Keep local-only profiles, replace Google profiles for this account
-    const localProfiles = existingProfiles.filter((p) => !p.googleEmail || (googleEmail && p.googleEmail !== googleEmail));
-    const merged = [...localProfiles, ...(data.profiles as unknown[])];
+    const existingProfiles = JSON.parse(localStorage.getItem('fitos-profiles') || '[]') as { id: string }[];
+    const driveProfiles = data.profiles as { id: string }[];
+    let merged: { id: string }[];
+    if (fillMissingOnly) {
+      const existingIds = new Set(existingProfiles.map((p) => p.id));
+      merged = [...existingProfiles, ...driveProfiles.filter((p) => !existingIds.has(p.id))];
+    } else {
+      // Drive's copy wins for profiles it has, but a profile it lacks is kept: its
+      // records are still in IndexedDB here, and dropping it from the list would
+      // hide them (e.g. a profile created after this device's last upload).
+      const driveIds = new Set(driveProfiles.map((p) => p.id));
+      merged = [...existingProfiles.filter((p) => !driveIds.has(p.id)), ...driveProfiles];
+    }
     localStorage.setItem('fitos-profiles', JSON.stringify(merged));
   }
 
@@ -602,33 +681,29 @@ export async function restoreAllData(data: Record<string, unknown>, googleEmail?
   if (data.settings && typeof data.settings === 'object') {
     const s = data.settings as Record<string, string | null>;
     for (const [key, val] of Object.entries(s)) {
-      if (val != null && !SENSITIVE_KEYS.includes(key)) localStorage.setItem(key, val);
+      if (val != null && !SENSITIVE_KEYS.includes(key)) restoreItem(key, val);
     }
   }
 
   if (data.profileExtras && typeof data.profileExtras === 'object') {
     for (const [profileId, extras] of Object.entries(data.profileExtras as Record<string, Record<string, string | null>>)) {
-      if (extras.foodHistory) localStorage.setItem(`fitos-food-history-${profileId}`, extras.foodHistory);
-      if (extras.savedMeals) localStorage.setItem(`fitos-saved-meals-${profileId}`, extras.savedMeals);
-      if (extras.recipes) localStorage.setItem(`fitos-recipes-${profileId}`, extras.recipes);
-      if (extras.foodNotes) localStorage.setItem(`fitos-food-notes-${profileId}`, extras.foodNotes);
-      if (extras.mealPlans) localStorage.setItem(`fitos-meal-plans-${profileId}`, extras.mealPlans);
+      if (extras.foodHistory) restoreItem(`fitos-food-history-${profileId}`, extras.foodHistory);
+      if (extras.savedMeals) restoreItem(`fitos-saved-meals-${profileId}`, extras.savedMeals);
+      if (extras.recipes) restoreItem(`fitos-recipes-${profileId}`, extras.recipes);
+      if (extras.foodNotes) restoreItem(`fitos-food-notes-${profileId}`, extras.foodNotes);
+      if (extras.mealPlans) restoreItem(`fitos-meal-plans-${profileId}`, extras.mealPlans);
     }
   }
 
-  const stores = ['workoutSessions', 'foodEntries', 'measurements', 'progressPhotos', 'checkIns', 'steps', 'water'] as const;
+  const stores = ['workoutSessions', 'foodEntries', 'measurements', 'progressPhotos', 'checkIns', 'steps', 'water', 'programs'] as const;
   for (const store of stores) {
     const items = data[store];
     if (Array.isArray(items)) {
+      const existingKeys = fillMissingOnly ? new Set(await db.getAllKeys(store)) : null;
       for (const item of items) {
+        if (existingKeys?.has(item.id)) continue;
         await db.put(store, item);
       }
-    }
-  }
-
-  if (Array.isArray(data.programs)) {
-    for (const prog of data.programs) {
-      await db.put('programs', prog);
     }
   }
 }

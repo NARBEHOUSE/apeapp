@@ -32,9 +32,11 @@ import {
   UserX,
   RotateCcw,
   History,
+  FolderOpen,
 } from 'lucide-react';
 import type { Profile, BodyStats, FitnessGoal, ActivityLevel, Gender, MacroTargetHistoryEntry } from '../types';
 import { useGoogleAuth } from '../contexts/GoogleAuthContext';
+import { useLocalBackup } from '../contexts/useLocalBackup';
 import { hasCoachScope, requestCoachAccess, requireAccessToken } from '../utils/googleAuth';
 import { useCoach } from '../hooks/useCoach';
 import { ClientView } from '../components/coach/ClientView';
@@ -79,7 +81,9 @@ import { deleteStepEntry, getStepsByProfile } from '../db/steps';
 import { Modal } from '../components/shared/Modal';
 import { ImageCropper } from '../components/shared/ImageCropper';
 import { toast } from '../components/shared/Toast';
-import { formatShortDate, daysAgo, today as todayISO } from '../utils/dateHelpers';
+import { formatDate, formatShortDate, daysAgo, today as todayISO } from '../utils/dateHelpers';
+import { ConfirmDialog } from '../components/shared/ConfirmDialog';
+import type { SyncSnapshot } from '../utils/googleDrive';
 import { getMacroTargetsForDate, getTargetEffectiveDate } from '../utils/macroTargetHistory';
 
 interface Props {
@@ -96,7 +100,11 @@ type Section = 'google' | 'coach' | 'theme' | 'api' | 'dashboard' | 'reports' | 
 const REST_OPTIONS = [0, 60, 90, 120];
 
 export function Settings({ profile, onUpdateProfile, onSetMacroTargetHistory, profiles, onLogout }: Props) {
-  const { user: googleUser, isSignedIn: googleSignedIn, signIn: googleSignIn, signOut: googleSignOut, deleteCloudDataAndSignOut, syncStatus, lastSynced, syncNow, isLoading: googleLoading, keyLoaded, keyLoadError, reconnectApiKey } = useGoogleAuth();
+  const { user: googleUser, isSignedIn: googleSignedIn, signIn: googleSignIn, signOut: googleSignOut, deleteCloudDataAndSignOut, syncStatus, lastSynced, syncNow, listSnapshots, restoreSnapshot, isLoading: googleLoading, keyLoaded, keyLoadError, reconnectApiKey } = useGoogleAuth();
+  const [snapshots, setSnapshots] = useState<SyncSnapshot[] | null>(null);
+  const [snapshotsLoading, setSnapshotsLoading] = useState(false);
+  const [restoreTarget, setRestoreTarget] = useState<SyncSnapshot | null>(null);
+  const localBackup = useLocalBackup();
   const {
     myCoachRels, myClients, loading: coachLoading, pendingChanges,
     revokeCoachAccess, syncCoachFiles,
@@ -826,8 +834,7 @@ export function Settings({ profile, onUpdateProfile, onSetMacroTargetHistory, pr
   const handleExport = async () => {
     try {
       const data = await exportAllData();
-      const date = new Date().toISOString().split('T')[0];
-      await downloadJSON(data, `ape-backup-${date}.json`);
+      if (!(await downloadJSON(data, `ape-backup-${todayISO()}.json`))) return;
       markBackupDone();
       toast('Backup saved! Store it in cloud storage for safety.', 'success');
     } catch (err) {
@@ -868,7 +875,14 @@ export function Settings({ profile, onUpdateProfile, onSetMacroTargetHistory, pr
   };
 
   const handleDeleteEverything = async () => {
-    if (googleSignedIn) await deleteCloudDataAndSignOut();
+    if (googleSignedIn) {
+      try {
+        await deleteCloudDataAndSignOut();
+      } catch {
+        toast("Couldn't delete your Google Drive data, so nothing was deleted. Check your connection and try again.", 'error');
+        return;
+      }
+    }
     await clearAllData();
     window.location.reload();
   };
@@ -930,11 +944,13 @@ export function Settings({ profile, onUpdateProfile, onSetMacroTargetHistory, pr
                       <Check size={14} className="text-success" />
                     ) : syncStatus === 'error' ? (
                       <X size={14} className="text-danger" />
+                    ) : syncStatus === 'pending' ? (
+                      <CloudOff size={14} className="text-warning" />
                     ) : (
                       <Cloud size={14} className="text-text-muted" />
                     )}
                     <span className="text-xs text-text-secondary">
-                      {syncStatus === 'syncing' ? 'Syncing...' : syncStatus === 'synced' ? 'Synced' : syncStatus === 'error' ? 'Sync failed' : 'Idle'}
+                      {syncStatus === 'syncing' ? 'Syncing...' : syncStatus === 'synced' ? 'Synced' : syncStatus === 'error' ? 'Sync failed' : syncStatus === 'pending' ? 'Waiting to back up' : 'Idle'}
                     </span>
                   </div>
                   <span className="text-[0.625rem] text-text-muted">
@@ -943,6 +959,7 @@ export function Settings({ profile, onUpdateProfile, onSetMacroTargetHistory, pr
                 </div>
 
                 <button
+                  data-sync-action
                   onClick={() => { syncNow(); syncCoachFiles(); }}
                   disabled={syncStatus === 'syncing'}
                   className="btn-secondary w-full flex items-center justify-center gap-2 text-sm disabled:opacity-50"
@@ -952,8 +969,64 @@ export function Settings({ profile, onUpdateProfile, onSetMacroTargetHistory, pr
                 </button>
 
                 <p className="text-[0.6875rem] text-text-muted">
-                  Your data automatically syncs to Google Drive every 2 minutes and when you leave the app.
+                  Changes back up to Google Drive within seconds while you use the app. Google needs a quick reconnect about once an hour; if a backup is waiting, a banner appears at the top.
                 </p>
+
+                <div className="p-3 rounded-xl bg-surface-raised border border-border space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs text-text-secondary">Daily backups in Drive</span>
+                    <button
+                      data-sync-action
+                      onClick={async () => {
+                        setSnapshotsLoading(true);
+                        try {
+                          setSnapshots(await listSnapshots());
+                        } catch {
+                          toast("Couldn't load backups", 'error');
+                        } finally {
+                          setSnapshotsLoading(false);
+                        }
+                      }}
+                      disabled={snapshotsLoading}
+                      className="text-[0.6875rem] text-accent-blue disabled:opacity-50"
+                    >
+                      {snapshotsLoading ? 'Loading...' : snapshots ? 'Refresh' : 'Show'}
+                    </button>
+                  </div>
+                  <p className="text-[0.6875rem] text-text-muted">
+                    One is saved each day you sync, and the last 30 are kept. Progress photos live in your main backup only.
+                  </p>
+                  {snapshots && (snapshots.length === 0 ? (
+                    <p className="text-[0.6875rem] text-text-muted">No daily backups yet.</p>
+                  ) : (
+                    <ul className="space-y-1.5">
+                      {snapshots.map((s) => (
+                        <li key={s.id} className="flex items-center justify-between text-xs">
+                          <span>{formatDate(s.date)}</span>
+                          <button
+                            data-sync-action
+                            onClick={() => setRestoreTarget(s)}
+                            className="text-[0.6875rem] text-accent-blue"
+                          >
+                            Restore
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ))}
+                </div>
+                <ConfirmDialog
+                  open={!!restoreTarget}
+                  onClose={() => setRestoreTarget(null)}
+                  onConfirm={() => {
+                    if (!restoreTarget) return;
+                    toast('Restoring backup...', 'info');
+                    restoreSnapshot(restoreTarget.id).catch(() => toast('Restore failed', 'error'));
+                  }}
+                  title="Restore this backup?"
+                  message={`Adds back anything from ${restoreTarget ? formatDate(restoreTarget.date) : ''} that's missing on this device. Nothing you have now is changed or removed.`}
+                  confirmText="Restore"
+                />
 
                 <button
                   onClick={googleSignOut}
@@ -2471,11 +2544,50 @@ export function Settings({ profile, onUpdateProfile, onSetMacroTargetHistory, pr
                 </p>
               </div>
             )}
+            {/* Automatic backup — local-only profiles (Google-linked ones use Drive) */}
+            {localBackup.enabled && (
+              <div className="space-y-2">
+                <div className="text-xs font-semibold text-text-secondary uppercase tracking-wider">Automatic Backup</div>
+                {!localBackup.folderSupported ? (
+                  <p className="text-[0.6875rem] text-text-muted">
+                    This profile is stored only in this browser, and clearing the browser's site data erases it. This browser can't save to a folder automatically, so export a backup file below. The dashboard reminds you once your last one is a week old.
+                  </p>
+                ) : localBackup.folderName ? (
+                  <>
+                    <p className="text-[0.6875rem] text-text-muted">
+                      Saving a backup file to “{localBackup.folderName}” after every change. The last 30 days are kept.
+                    </p>
+                    <div className="flex gap-2">
+                      <button onClick={() => localBackup.chooseFolder()} className="btn-secondary flex-1 text-sm">
+                        Change folder
+                      </button>
+                      <button onClick={() => localBackup.stopFolderBackup()} className="btn-secondary flex-1 text-sm">
+                        Stop
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-[0.6875rem] text-text-muted">
+                      This profile is stored only in this browser, and clearing the browser's site data erases it. Pick a folder once and APE keeps a backup file there automatically.
+                    </p>
+                    <button
+                      onClick={() => localBackup.chooseFolder()}
+                      className="btn-primary w-full flex items-center justify-center gap-2"
+                    >
+                      <FolderOpen size={16} />
+                      Choose Backup Folder
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+
             {/* Backup section */}
             <div className="space-y-2">
               <div className="text-xs font-semibold text-text-secondary uppercase tracking-wider">Full Backup</div>
               <p className="text-[0.6875rem] text-text-muted">
-                Export all your data (workouts, nutrition, measurements, programs) to a file. Save it to OneDrive, Google Drive, or your computer.
+                Export everything (workouts, nutrition, measurements, check-ins, steps, water, progress photos, programs, food library and settings) to a file. API keys are never included.
               </p>
               {getLastBackupDate() && (
                 <p className="text-[0.625rem] text-text-muted">
@@ -3108,6 +3220,7 @@ export function Settings({ profile, onUpdateProfile, onSetMacroTargetHistory, pr
               {googleSignedIn && <li className="font-medium text-danger">All data from your Google Drive (APE App folder, sync data, shared files)</li>}
             </ul>
             <p className="text-xs text-danger font-semibold">This action cannot be undone. All data on all devices will be erased.</p>
+            <p className="text-xs text-text-muted">Backup files you saved yourself are yours and aren't touched.</p>
           </div>
 
           <label className="flex items-start gap-3 p-3 rounded-xl bg-surface-raised border border-border cursor-pointer">
@@ -3127,6 +3240,7 @@ export function Settings({ profile, onUpdateProfile, onSetMacroTargetHistory, pr
               Cancel
             </button>
             <button
+              data-sync-action
               onClick={handleDeleteEverything}
               disabled={!deleteConfirmChecked}
               className="flex-1 font-semibold rounded-xl px-6 py-3 active:scale-95 transition-transform bg-danger text-white text-sm disabled:opacity-30"

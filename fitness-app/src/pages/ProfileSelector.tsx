@@ -426,6 +426,11 @@ export function ProfileSelector({ profiles, onSelect, onCreate, onDelete, onRefr
             onChange={(e) => setName(e.target.value)}
             autoFocus
           />
+          {!isSignedIn && (
+            <p className="text-[0.6875rem] text-text-muted mt-3">
+              Without Google sign-in, this profile is stored only in this browser, and clearing the browser's site data erases it. APE will help you keep backup files.
+            </p>
+          )}
           <div className="mt-6">
             <button
               onClick={() => setStep('method')}

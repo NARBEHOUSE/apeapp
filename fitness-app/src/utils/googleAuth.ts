@@ -19,7 +19,7 @@ interface TokenClientConfig {
 }
 
 interface TokenClient {
-  requestAccessToken: (overrides?: { prompt?: string }) => void;
+  requestAccessToken: (overrides?: { prompt?: string; login_hint?: string }) => void;
 }
 
 interface TokenResponse {
@@ -201,10 +201,13 @@ export async function signInWithGoogle(): Promise<string> {
 export async function silentRefresh(): Promise<string> {
   await loadGoogleScript();
   ensureClient();
+  // The hint lets Google skip its account chooser on a device with several Google
+  // accounts, so an already-granted refresh closes its popup without any input.
+  const loginHint = getStoredUser()?.email;
   return new Promise((resolve, reject) => {
     pendingResolve = resolve;
     pendingReject = reject;
-    tokenClient!.requestAccessToken({ prompt: '' });
+    tokenClient!.requestAccessToken({ prompt: '', ...(loginHint ? { login_hint: loginHint } : {}) });
   });
 }
 
@@ -213,6 +216,14 @@ export function getAccessToken(): string | null {
     return currentAccessToken;
   }
   return null;
+}
+
+// Drops a token Google rejected before its expiry (e.g. access was revoked), so the
+// next request fetches a fresh one instead of reusing it.
+export function invalidateAccessToken() {
+  currentAccessToken = null;
+  tokenExpiresAt = 0;
+  persistTokenCache();
 }
 
 export async function requireAccessToken(): Promise<string> {

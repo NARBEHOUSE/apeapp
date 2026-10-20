@@ -9,6 +9,8 @@ import {
   getAccessToken,
   requireAccessToken,
   silentAccessToken,
+  silentRefresh,
+  invalidateAccessToken,
   type GoogleUser,
 } from '../utils/googleAuth';
 import {
@@ -18,10 +20,23 @@ import {
   gatherAllData,
   restoreAllData,
   deleteAllAppData,
+  listSyncSnapshots,
+  saveSyncSnapshot,
+  type SyncSnapshot,
 } from '../utils/googleDrive';
 import { loadApiKey, clearKeyFromMemory, revokeSession } from '../utils/apiKeyManager';
+import { today } from '../utils/dateHelpers';
+import { hashPayload } from '../utils/payloadHash';
 
-type SyncStatus = 'idle' | 'syncing' | 'synced' | 'error';
+// 'pending': this device has changes Drive doesn't, and uploading them is waiting
+// on a Google reconnect (see the tap-to-reconnect effect below).
+type SyncStatus = 'idle' | 'syncing' | 'synced' | 'pending' | 'error';
+
+// Fingerprint of the last payload Drive accepted from this device. Outside the
+// fitos- prefix so it's never itself part of the synced settings.
+const SYNC_HASH_KEY = 'ape-drive-sync-hash';
+// Local date of the last dated snapshot this device filed (see saveSyncSnapshot).
+const SNAPSHOT_DATE_KEY = 'ape-drive-snapshot-date';
 
 interface GoogleAuthContextType {
   user: GoogleUser | null;
@@ -36,6 +51,8 @@ interface GoogleAuthContextType {
   syncStatus: SyncStatus;
   lastSynced: string | null;
   syncNow: () => Promise<void>;
+  listSnapshots: () => Promise<SyncSnapshot[]>;
+  restoreSnapshot: (snapshotId: string) => Promise<void>;
 }
 
 const GoogleAuthContext = createContext<GoogleAuthContextType>({
@@ -51,6 +68,8 @@ const GoogleAuthContext = createContext<GoogleAuthContextType>({
   syncStatus: 'idle',
   lastSynced: null,
   syncNow: async () => {},
+  listSnapshots: async () => [],
+  restoreSnapshot: async () => {},
 });
 
 export function useGoogleAuth() {
@@ -68,6 +87,10 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
   );
   const syncFileIdRef = useRef<string | null>(null);
   const syncTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const pushingRef = useRef(false);
+  const autoReconnectTriedRef = useRef(false);
+  const reconnectingRef = useRef(false);
+  const deletingRef = useRef(false);
 
   // Load the user's API key from the Worker whenever the signed-in user changes.
   // On sign-out (user === null) the in-memory key is wiped immediately.
@@ -114,31 +137,71 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
     setLastSynced(now);
     localStorage.setItem('fitos-last-synced', now);
     setSyncStatus('synced');
+    autoReconnectTriedRef.current = false;
   }, []);
 
-  const pushToCloud = useCallback(async () => {
-    const token = getAccessToken();
-    if (!token || !user) return;
-
-    setSyncStatus('syncing');
+  // Uploads this device's data when it differs from what Drive last accepted.
+  // `force` uploads even when nothing changed (Sync Now).
+  const pushToCloud = useCallback(async (force = false) => {
+    if (!user || pushingRef.current || deletingRef.current) return;
+    pushingRef.current = true;
     try {
+      const data = await gatherAllData(user.email);
+      const hash = await hashPayload(data, 'syncedAt');
+      if (!force && hash && hash === localStorage.getItem(SYNC_HASH_KEY)) {
+        setSyncStatus('synced');
+        return;
+      }
+
+      const token = getAccessToken();
+      if (!token) {
+        // Google's access token lasts an hour and can't be renewed in the
+        // background, so flag the waiting changes instead of skipping them.
+        setSyncStatus('pending');
+        return;
+      }
+
+      setSyncStatus('syncing');
       if (!syncFileIdRef.current) {
         const existing = await findSyncFile(token);
         syncFileIdRef.current = existing?.id || null;
       }
-
-      const data = await gatherAllData(user.email);
-      const json = JSON.stringify(data);
+      // Never overwrite Drive from a device that hasn't taken in Drive's copy
+      // since signing in (say the restore at sign-in failed): Drive may hold
+      // records this device lacks. Sync Now reconciles by restoring first.
+      if (syncFileIdRef.current && !localStorage.getItem('fitos-last-synced')) {
+        setSyncStatus('error');
+        return;
+      }
 
       syncFileIdRef.current = await uploadSyncData(
         token,
-        json,
+        JSON.stringify(data),
         syncFileIdRef.current || undefined,
       );
+      if (hash) localStorage.setItem(SYNC_HASH_KEY, hash);
       markSynced();
+
+      const date = today();
+      if (localStorage.getItem(SNAPSHOT_DATE_KEY) !== date) {
+        try {
+          await saveSyncSnapshot(token, data, date);
+          localStorage.setItem(SNAPSHOT_DATE_KEY, date);
+        } catch (err) {
+          // The sync itself landed; the snapshot just retries on the next upload.
+          console.error('Daily snapshot failed:', err);
+        }
+      }
     } catch (err) {
       console.error('Sync push failed:', err);
-      setSyncStatus('error');
+      if (err instanceof Error && err.message === 'TOKEN_EXPIRED') {
+        invalidateAccessToken();
+        setSyncStatus('pending');
+      } else {
+        setSyncStatus('error');
+      }
+    } finally {
+      pushingRef.current = false;
     }
   }, [markSynced, user]);
 
@@ -158,7 +221,10 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
         const content = await downloadSyncData(token, existing.id);
         const data = JSON.parse(content);
         if (data._apeSync) {
-          await restoreAllData(data, googleUser.email);
+          await restoreAllData(data);
+          // This device now holds everything Drive had. Without marking that, the
+          // next Sync Now sees Drive as newer and restores the same copy again.
+          markSynced();
           window.location.reload();
           return true;
         }
@@ -183,6 +249,9 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
     // revokeSession) rather than leaving it valid until it naturally expires.
     if (user) revokeSession(user.email).catch(() => {});
     clearStoredUser();
+    localStorage.removeItem(SYNC_HASH_KEY);
+    localStorage.removeItem(SNAPSHOT_DATE_KEY);
+    autoReconnectTriedRef.current = false;
     setUser(null);
     setSyncStatus('idle');
     setLastSynced(null);
@@ -193,14 +262,24 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
     }
   }, [user]);
 
+  // Throws, leaving the user signed in, if Drive couldn't be cleared: signing out
+  // with Drive data left behind means the next sign-in quietly restores all of it.
   const deleteCloudDataAndSignOut = useCallback(async () => {
+    // Keep background uploads from re-creating the sync file mid-delete.
+    deletingRef.current = true;
     try {
-      const token = getAccessToken() || await signInWithGoogle();
+      const token = await requireAccessToken();
+      for (let waited = 0; pushingRef.current && waited < 30_000; waited += 200) {
+        await new Promise((r) => setTimeout(r, 200));
+      }
       await deleteAllAppData(token);
     } catch (err) {
       console.error('Failed to delete cloud data:', err);
+      deletingRef.current = false;
+      throw err;
     }
     signOut();
+    deletingRef.current = false;
   }, [signOut]);
 
   const pullFromCloud = useCallback(async (): Promise<boolean> => {
@@ -218,7 +297,7 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
     const localLastSynced = localStorage.getItem('fitos-last-synced');
     const localTime = localLastSynced ? new Date(localLastSynced).getTime() : 0;
     if (driveSyncedAt > localTime) {
-      await restoreAllData(driveData, user.email);
+      await restoreAllData(driveData);
       markSynced();
       window.location.reload();
       return true;
@@ -228,38 +307,100 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
 
   const manualSync = useCallback(async () => {
     if (!user) return;
-    const token = await requireAccessToken();
-    if (!token) return;
     setSyncStatus('syncing');
     try {
+      await requireAccessToken();
       // Pull first — if Drive has newer data, restore and reload
       const pulled = await pullFromCloud();
       if (pulled) return; // reload in progress
-
-      // Local is newer — push to Drive
-      const data = await gatherAllData(user.email);
-      const json = JSON.stringify(data);
-      if (!syncFileIdRef.current) {
-        const existing = await findSyncFile(token);
-        syncFileIdRef.current = existing?.id || null;
-      }
-      syncFileIdRef.current = await uploadSyncData(token, json, syncFileIdRef.current || undefined);
-      markSynced();
     } catch (err) {
       console.error('Manual sync failed:', err);
       setSyncStatus('error');
+      return;
     }
-  }, [user, markSynced, pullFromCloud]);
+    // Local is newer — push to Drive
+    await pushToCloud(true);
+  }, [user, pullFromCloud, pushToCloud]);
 
+  // Check shortly after launch, so a backup left waiting last session surfaces
+  // right away, then every 2 minutes. Unchanged data costs no upload.
   useEffect(() => {
     if (!user) return;
+    const startupCheck = setTimeout(() => pushToCloud(), 3_000);
     syncTimerRef.current = setInterval(() => {
       pushToCloud();
     }, 120_000);
     return () => {
+      clearTimeout(startupCheck);
       if (syncTimerRef.current) clearInterval(syncTimerRef.current);
     };
   }, [user, pushToCloud]);
+
+  // A new Google token only comes through a popup, and browsers allow popups only
+  // during a tap; access was already granted, so the popup closes on its own. Only
+  // call this from a tap. Tried once per wait so a dismissed popup doesn't keep
+  // returning (the sync banner stays as the manual retry). Returns whether it ran.
+  const tryAutoReconnect = useCallback((): boolean => {
+    if (autoReconnectTriedRef.current || reconnectingRef.current) return false;
+    autoReconnectTriedRef.current = true;
+    reconnectingRef.current = true;
+    // Overlapping token requests clobber each other's callbacks in googleAuth, so
+    // allow one at a time, released even if Google never answers.
+    const release = setTimeout(() => { reconnectingRef.current = false; }, 60_000);
+    silentRefresh()
+      .then(() => pushToCloud())
+      .catch(() => {})
+      .finally(() => {
+        clearTimeout(release);
+        reconnectingRef.current = false;
+      });
+    return true;
+  }, [pushToCloud]);
+
+  // Upload a few seconds after each logged entry instead of waiting for the timer.
+  // A save comes from a tap, so if Google's token has lapsed, reconnect right then:
+  // the entry reaches Drive now, not on a later tap that never comes if the app
+  // gets closed.
+  useEffect(() => {
+    if (!user) return;
+    let debounce: ReturnType<typeof setTimeout> | null = null;
+    const handle = () => {
+      if (!getAccessToken() && navigator.userActivation?.isActive && tryAutoReconnect()) return;
+      if (debounce) clearTimeout(debounce);
+      debounce = setTimeout(() => pushToCloud(), 3_000);
+    };
+    window.addEventListener('ape-data-saved', handle);
+    return () => {
+      if (debounce) clearTimeout(debounce);
+      window.removeEventListener('ape-data-saved', handle);
+    };
+  }, [user, pushToCloud, tryAutoReconnect]);
+
+  // Changes can also wait on a lapsed token without a save event behind them
+  // (settings, food library), so while any are pending the next tap reconnects.
+  useEffect(() => {
+    if (!user || syncStatus !== 'pending' || autoReconnectTriedRef.current) return;
+    const handle = (e: MouseEvent) => {
+      // Sync controls start their own reconnect; two at once would race.
+      if (e.target instanceof Element && e.target.closest('[data-sync-action]')) return;
+      document.removeEventListener('click', handle, true);
+      tryAutoReconnect();
+    };
+    document.addEventListener('click', handle, true);
+    return () => document.removeEventListener('click', handle, true);
+  }, [user, syncStatus, tryAutoReconnect]);
+
+  const listSnapshots = useCallback(async () => listSyncSnapshots(await requireAccessToken()), []);
+
+  // Brings back whatever a dated snapshot holds that this device lacks; the next
+  // upload then carries the merged result to Drive.
+  const restoreSnapshot = useCallback(async (snapshotId: string) => {
+    const token = await requireAccessToken();
+    const data = JSON.parse(await downloadSyncData(token, snapshotId));
+    if (!data._apeSync) throw new Error('Not an APE backup');
+    await restoreAllData(data, { fillMissingOnly: true });
+    window.location.reload();
+  }, []);
 
   useEffect(() => {
     if (!user) return;
@@ -287,6 +428,8 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
         syncStatus,
         lastSynced,
         syncNow: manualSync,
+        listSnapshots,
+        restoreSnapshot,
       }}
     >
       {children}
