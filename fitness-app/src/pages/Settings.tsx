@@ -944,13 +944,13 @@ export function Settings({ profile, onUpdateProfile, onSetMacroTargetHistory, pr
                       <Check size={14} className="text-success" />
                     ) : syncStatus === 'error' ? (
                       <X size={14} className="text-danger" />
-                    ) : syncStatus === 'pending' ? (
+                    ) : syncStatus === 'pending' || syncStatus === 'behind' ? (
                       <CloudOff size={14} className="text-warning" />
                     ) : (
                       <Cloud size={14} className="text-text-muted" />
                     )}
                     <span className="text-xs text-text-secondary">
-                      {syncStatus === 'syncing' ? 'Syncing...' : syncStatus === 'synced' ? 'Synced' : syncStatus === 'error' ? 'Sync failed' : syncStatus === 'pending' ? 'Waiting to back up' : 'Idle'}
+                      {syncStatus === 'syncing' ? 'Syncing...' : syncStatus === 'synced' ? 'Synced' : syncStatus === 'error' ? 'Sync failed' : syncStatus === 'pending' ? 'Waiting to back up' : syncStatus === 'behind' ? 'Newer changes on Drive' : 'Idle'}
                     </span>
                   </div>
                   <span className="text-[0.625rem] text-text-muted">

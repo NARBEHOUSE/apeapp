@@ -29,14 +29,54 @@ import { today } from '../utils/dateHelpers';
 import { hashPayload } from '../utils/payloadHash';
 
 // 'pending': this device has changes Drive doesn't, and uploading them is waiting
-// on a Google reconnect (see the tap-to-reconnect effect below).
-type SyncStatus = 'idle' | 'syncing' | 'synced' | 'pending' | 'error';
+// on a Google reconnect (see the tap-to-reconnect effect below). 'behind': another
+// device uploaded since this one last synced, so this one must load that first.
+type SyncStatus = 'idle' | 'syncing' | 'synced' | 'pending' | 'behind' | 'error';
 
 // Fingerprint of the last payload Drive accepted from this device. Outside the
 // fitos- prefix so it's never itself part of the synced settings.
 const SYNC_HASH_KEY = 'ape-drive-sync-hash';
 // Local date of the last dated snapshot this device filed (see saveSyncSnapshot).
 const SNAPSHOT_DATE_KEY = 'ape-drive-snapshot-date';
+// Drive's modifiedTime for the copy this device last uploaded or loaded, and the
+// profile ids that copy held. Together they tell a device when another one has
+// uploaded since, and which of its profiles are new here versus gone from Drive.
+const DRIVE_VERSION_KEY = 'ape-drive-version';
+const KNOWN_PROFILES_KEY = 'ape-drive-profiles';
+
+function driveChangedSince(remote: { modifiedTime: string }): boolean {
+  const seen = localStorage.getItem(DRIVE_VERSION_KEY);
+  if (seen) return remote.modifiedTime !== seen;
+  // Last synced before versions were tracked (or never): fall back to times.
+  const lastSynced = localStorage.getItem('fitos-last-synced');
+  return !lastSynced || new Date(remote.modifiedTime).getTime() > new Date(lastSynced).getTime();
+}
+
+function rememberDriveState(modifiedTime: string | undefined, profiles: { id: string }[] | undefined) {
+  if (modifiedTime) localStorage.setItem(DRIVE_VERSION_KEY, modifiedTime);
+  localStorage.setItem(KNOWN_PROFILES_KEY, JSON.stringify((profiles || []).map((p) => p.id)));
+}
+
+// This account's profiles added on this device since it last saw Drive's list.
+// Loading Drive's copy keeps them, since Drive hasn't received them yet. With no
+// remembered list (fresh sign-in, or a wiped device) nothing counts as new, so an
+// old profile from before a fresh start is never brought back.
+function unsyncedProfileIds(email: string): string[] {
+  const raw = localStorage.getItem(KNOWN_PROFILES_KEY);
+  if (!raw) return [];
+  const known = new Set(JSON.parse(raw) as string[]);
+  const profiles = JSON.parse(localStorage.getItem('fitos-profiles') || '[]') as { id: string; googleEmail?: string }[];
+  return profiles.filter((p) => p.googleEmail === email && !known.has(p.id)).map((p) => p.id);
+}
+
+// Profiles this device had seen in Drive but no longer lists: deleted here and
+// not uploaded yet, so loading Drive's copy mustn't bring them back.
+function deletedHereProfileIds(): string[] {
+  const raw = localStorage.getItem(KNOWN_PROFILES_KEY);
+  if (!raw) return [];
+  const listed = new Set((JSON.parse(localStorage.getItem('fitos-profiles') || '[]') as { id: string }[]).map((p) => p.id));
+  return (JSON.parse(raw) as string[]).filter((id) => !listed.has(id));
+}
 
 interface GoogleAuthContextType {
   user: GoogleUser | null;
@@ -85,7 +125,6 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
   const [lastSynced, setLastSynced] = useState<string | null>(
     () => localStorage.getItem('fitos-last-synced'),
   );
-  const syncFileIdRef = useRef<string | null>(null);
   const syncTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const pushingRef = useRef(false);
   const autoReconnectTriedRef = useRef(false);
@@ -140,15 +179,37 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
     autoReconnectTriedRef.current = false;
   }, []);
 
+  // Loads Drive's copy into this device, then reloads so every screen shows it.
+  // Drive decides which of this account's profiles exist, except for changes made
+  // here and not uploaded yet (profiles added or deleted on this device); entries
+  // are only ever added, never removed.
+  const loadFromDrive = useCallback(async (
+    token: string,
+    remote: { id: string; modifiedTime: string },
+    email: string,
+  ): Promise<boolean> => {
+    const data = JSON.parse(await downloadSyncData(token, remote.id));
+    if (!data._apeSync) return false;
+    await restoreAllData(data, {
+      account: { email, keepProfileIds: unsyncedProfileIds(email), skipProfileIds: deletedHereProfileIds() },
+    });
+    rememberDriveState(remote.modifiedTime, data.profiles);
+    markSynced();
+    window.location.reload();
+    return true;
+  }, [markSynced]);
+
   // Uploads this device's data when it differs from what Drive last accepted.
-  // `force` uploads even when nothing changed (Sync Now).
-  const pushToCloud = useCallback(async (force = false) => {
+  // `force` uploads even when nothing changed (Sync Now). `autoPull` (at launch)
+  // loads another device's newer upload straight away instead of asking first.
+  const pushToCloud = useCallback(async (force = false, autoPull = false) => {
     if (!user || pushingRef.current || deletingRef.current) return;
     pushingRef.current = true;
     try {
-      const data = await gatherAllData(user.email);
+      const data = await gatherAllData(user.email) as { profiles: { id: string }[] };
       const hash = await hashPayload(data, 'syncedAt');
-      if (!force && hash && hash === localStorage.getItem(SYNC_HASH_KEY)) {
+      const unchanged = !force && hash !== null && hash === localStorage.getItem(SYNC_HASH_KEY);
+      if (unchanged && !autoPull) {
         setSyncStatus('synced');
         return;
       }
@@ -157,29 +218,37 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
       if (!token) {
         // Google's access token lasts an hour and can't be renewed in the
         // background, so flag the waiting changes instead of skipping them.
-        setSyncStatus('pending');
+        setSyncStatus(unchanged ? 'synced' : 'pending');
         return;
       }
 
       setSyncStatus('syncing');
-      if (!syncFileIdRef.current) {
-        const existing = await findSyncFile(token);
-        syncFileIdRef.current = existing?.id || null;
-      }
-      // Never overwrite Drive from a device that hasn't taken in Drive's copy
-      // since signing in (say the restore at sign-in failed): Drive may hold
-      // records this device lacks. Sync Now reconciles by restoring first.
-      if (syncFileIdRef.current && !localStorage.getItem('fitos-last-synced')) {
+      const remote = await findSyncFile(token);
+      if (remote && driveChangedSince(remote)) {
+        // Another device uploaded since this one last synced. Uploading now would
+        // overwrite its changes (or bring back what it deleted), so load them
+        // first: right away at launch, otherwise when the user taps the banner
+        // so the page doesn't reload under them.
+        if (autoPull) {
+          if (await loadFromDrive(token, remote, user.email)) return;
+        } else {
+          setSyncStatus('behind');
+          return;
+        }
+      } else if (!remote && !force && localStorage.getItem(DRIVE_VERSION_KEY)) {
+        // Drive's copy was deleted (Delete Account on another device). Don't
+        // quietly re-create it from this device's old data; Sync Now still can.
         setSyncStatus('error');
         return;
       }
+      if (unchanged) {
+        setSyncStatus('synced');
+        return;
+      }
 
-      syncFileIdRef.current = await uploadSyncData(
-        token,
-        JSON.stringify(data),
-        syncFileIdRef.current || undefined,
-      );
+      const uploaded = await uploadSyncData(token, JSON.stringify(data), remote?.id);
       if (hash) localStorage.setItem(SYNC_HASH_KEY, hash);
+      rememberDriveState(uploaded.modifiedTime ?? (await findSyncFile(token))?.modifiedTime, data.profiles);
       markSynced();
 
       const date = today();
@@ -203,7 +272,7 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
     } finally {
       pushingRef.current = false;
     }
-  }, [markSynced, user]);
+  }, [markSynced, user, loadFromDrive]);
 
   const signIn = useCallback(async (): Promise<boolean> => {
     setIsLoading(true);
@@ -217,17 +286,11 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
       const existing = await findSyncFile(token);
 
       if (existing) {
-        syncFileIdRef.current = existing.id;
-        const content = await downloadSyncData(token, existing.id);
-        const data = JSON.parse(content);
-        if (data._apeSync) {
-          await restoreAllData(data);
-          // This device now holds everything Drive had. Without marking that, the
-          // next Sync Now sees Drive as newer and restores the same copy again.
-          markSynced();
-          window.location.reload();
-          return true;
-        }
+        // Signing in starts from Drive's copy. Sign-out forgot which profiles
+        // this device had seen in Drive, so any of this account's profiles here
+        // that Drive lacks are old (deleted, or from before a fresh start) and
+        // aren't brought back. Reloads the page once loaded.
+        if (await loadFromDrive(token, existing, googleUser.email)) return true;
         markSynced();
       } else {
         // No sync file on Drive — new account, user will create a profile
@@ -241,7 +304,7 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
     } finally {
       setIsLoading(false);
     }
-  }, [markSynced]);
+  }, [markSynced, loadFromDrive]);
 
   const signOut = useCallback(() => {
     // Best-effort, not awaited — local sign-out shouldn't wait on the network.
@@ -249,13 +312,13 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
     // revokeSession) rather than leaving it valid until it naturally expires.
     if (user) revokeSession(user.email).catch(() => {});
     clearStoredUser();
-    localStorage.removeItem(SYNC_HASH_KEY);
-    localStorage.removeItem(SNAPSHOT_DATE_KEY);
+    for (const key of [SYNC_HASH_KEY, SNAPSHOT_DATE_KEY, DRIVE_VERSION_KEY, KNOWN_PROFILES_KEY]) {
+      localStorage.removeItem(key);
+    }
     autoReconnectTriedRef.current = false;
     setUser(null);
     setSyncStatus('idle');
     setLastSynced(null);
-    syncFileIdRef.current = null;
     if (syncTimerRef.current) {
       clearInterval(syncTimerRef.current);
       syncTimerRef.current = null;
@@ -285,25 +348,10 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
   const pullFromCloud = useCallback(async (): Promise<boolean> => {
     const token = getAccessToken();
     if (!token || !user) return false;
-    if (!syncFileIdRef.current) {
-      const existing = await findSyncFile(token);
-      syncFileIdRef.current = existing?.id || null;
-    }
-    if (!syncFileIdRef.current) return false;
-    const content = await downloadSyncData(token, syncFileIdRef.current);
-    const driveData = JSON.parse(content);
-    if (!driveData._apeSync) return false;
-    const driveSyncedAt = driveData.syncedAt ? new Date(driveData.syncedAt).getTime() : 0;
-    const localLastSynced = localStorage.getItem('fitos-last-synced');
-    const localTime = localLastSynced ? new Date(localLastSynced).getTime() : 0;
-    if (driveSyncedAt > localTime) {
-      await restoreAllData(driveData);
-      markSynced();
-      window.location.reload();
-      return true;
-    }
-    return false;
-  }, [user, markSynced]);
+    const remote = await findSyncFile(token);
+    if (!remote || !driveChangedSince(remote)) return false;
+    return loadFromDrive(token, remote, user.email);
+  }, [user, loadFromDrive]);
 
   const manualSync = useCallback(async () => {
     if (!user) return;
@@ -323,10 +371,11 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
   }, [user, pullFromCloud, pushToCloud]);
 
   // Check shortly after launch, so a backup left waiting last session surfaces
-  // right away, then every 2 minutes. Unchanged data costs no upload.
+  // and another device's newer upload loads right away, then every 2 minutes.
+  // Unchanged data costs no upload.
   useEffect(() => {
     if (!user) return;
-    const startupCheck = setTimeout(() => pushToCloud(), 3_000);
+    const startupCheck = setTimeout(() => pushToCloud(false, true), 3_000);
     syncTimerRef.current = setInterval(() => {
       pushToCloud();
     }, 120_000);

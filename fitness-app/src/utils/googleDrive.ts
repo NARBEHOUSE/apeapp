@@ -30,16 +30,18 @@ export async function findSyncFile(token: string): Promise<DriveFile | null> {
   return data.files?.[0] || null;
 }
 
+// Resolves to the uploaded file's id and, when Drive reports it, its new
+// modifiedTime (what other devices compare against to spot this upload).
 export async function uploadSyncData(
   token: string,
   content: string,
   existingFileId?: string,
   fileName = SYNC_FILE_NAME,
-): Promise<string> {
+): Promise<{ id: string; modifiedTime?: string }> {
   if (existingFileId) {
     const initRes = await driveRequest(
       token,
-      `https://www.googleapis.com/upload/drive/v3/files/${existingFileId}?uploadType=resumable`,
+      `https://www.googleapis.com/upload/drive/v3/files/${existingFileId}?uploadType=resumable&fields=id,modifiedTime`,
       {
         method: 'PATCH',
         headers: {
@@ -57,12 +59,12 @@ export async function uploadSyncData(
       body: content,
     });
     if (!uploadRes.ok) throw new Error('Upload failed');
-    return (await uploadRes.json()).id;
+    return uploadRes.json();
   }
 
   const initRes = await driveRequest(
     token,
-    'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable',
+    'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,modifiedTime',
     {
       method: 'POST',
       headers: {
@@ -80,7 +82,7 @@ export async function uploadSyncData(
     body: content,
   });
   if (!uploadRes.ok) throw new Error('Upload failed');
-  return (await uploadRes.json()).id;
+  return uploadRes.json();
 }
 
 // --- Daily snapshots (appDataFolder) ---
@@ -646,12 +648,23 @@ export async function gatherProfilesData(profiles: { id: string }[]): Promise<Re
   };
 }
 
-// `fillMissingOnly` (restoring a dated snapshot) brings back only what this device
-// lacks (entries, profiles, settings), so it can't roll back anything changed
-// since the snapshot was taken.
+// How profiles combine depends on where the data came from:
+// - `account` (Drive sync for that Google account): Drive decides which of the
+//   account's profiles exist. One it lacks was deleted elsewhere or predates a
+//   fresh start, so it's dropped from the list (its entries stay in the
+//   database, just unlisted) unless named in `keepProfileIds`: added on this
+//   device and not uploaded yet. Likewise Drive's profiles named in
+//   `skipProfileIds` (deleted on this device, not uploaded yet) aren't re-added.
+//   Other accounts' and local-only profiles stay.
+// - `fillMissingOnly` (a dated snapshot) brings back only what this device lacks
+//   (entries, profiles, settings), so it can't roll back later changes.
+// - neither (a backup file): its profiles join the ones here.
 export async function restoreAllData(
   data: Record<string, unknown>,
-  options: { fillMissingOnly?: boolean } = {},
+  options: {
+    fillMissingOnly?: boolean;
+    account?: { email: string; keepProfileIds?: string[]; skipProfileIds?: string[] };
+  } = {},
 ): Promise<void> {
   const db = await getDB();
   const fillMissingOnly = options.fillMissingOnly ?? false;
@@ -661,17 +674,22 @@ export async function restoreAllData(
   };
 
   if (data.profiles && Array.isArray(data.profiles)) {
-    const existingProfiles = JSON.parse(localStorage.getItem('fitos-profiles') || '[]') as { id: string }[];
+    const existingProfiles = JSON.parse(localStorage.getItem('fitos-profiles') || '[]') as { id: string; googleEmail?: string }[];
     const driveProfiles = data.profiles as { id: string }[];
+    const driveIds = new Set(driveProfiles.map((p) => p.id));
     let merged: { id: string }[];
     if (fillMissingOnly) {
       const existingIds = new Set(existingProfiles.map((p) => p.id));
       merged = [...existingProfiles, ...driveProfiles.filter((p) => !existingIds.has(p.id))];
+    } else if (options.account) {
+      const { email, keepProfileIds = [], skipProfileIds = [] } = options.account;
+      const keep = new Set(keepProfileIds);
+      const skip = new Set(skipProfileIds);
+      merged = [
+        ...existingProfiles.filter((p) => !driveIds.has(p.id) && (p.googleEmail !== email || keep.has(p.id))),
+        ...driveProfiles.filter((p) => !skip.has(p.id)),
+      ];
     } else {
-      // Drive's copy wins for profiles it has, but a profile it lacks is kept: its
-      // records are still in IndexedDB here, and dropping it from the list would
-      // hide them (e.g. a profile created after this device's last upload).
-      const driveIds = new Set(driveProfiles.map((p) => p.id));
       merged = [...existingProfiles.filter((p) => !driveIds.has(p.id)), ...driveProfiles];
     }
     localStorage.setItem('fitos-profiles', JSON.stringify(merged));
