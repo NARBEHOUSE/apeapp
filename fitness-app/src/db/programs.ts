@@ -46,9 +46,15 @@ export async function saveProgram(program: Program): Promise<void> {
     await freezeSessionHistory([previous]);
   }
   await db.put('programs', program);
-  // Auto-save all exercises to the custom exercise library
+  // Auto-save all exercises, and their alternatives, to the custom exercise library.
+  // Main exercises go first so a name used both ways keeps its own muscle; an
+  // alternative is a swap for the same slot, so it takes that exercise's muscle.
   const { bulkSaveFromProgram } = await import('./customExercises');
-  const exercises = program.days.flatMap((d) => d.exercises.filter((e) => e.name.trim()).map((e) => ({ name: e.name, muscle: e.muscle || '' })));
+  const allExercises = program.days.flatMap((d) => d.exercises);
+  const exercises = [
+    ...allExercises.map((e) => ({ name: e.name, muscle: e.muscle || '' })),
+    ...allExercises.flatMap((e) => (e.alternatives || []).map((alt) => ({ name: alt, muscle: e.muscle || '' }))),
+  ].filter((e) => e.name.trim());
   bulkSaveFromProgram(exercises);
 }
 

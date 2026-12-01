@@ -45,15 +45,23 @@ export function getExerciseVideo(name: string): string | undefined {
 
 export function bulkSaveFromProgram(programExercises: { name: string; muscle: string }[]): void {
   const exercises = load();
-  const existingNames = new Set(exercises.map((e) => e.name.toLowerCase()));
-  let added = 0;
+  const byName = new Map(exercises.map((e) => [e.name.toLowerCase(), e]));
+  let changed = 0;
   for (const ex of programExercises) {
-    if (!ex.name.trim() || existingNames.has(ex.name.trim().toLowerCase())) continue;
-    exercises.push({ name: ex.name.trim(), muscle: ex.muscle || '', lastUsed: new Date().toISOString() });
-    existingNames.add(ex.name.trim().toLowerCase());
-    added++;
+    const key = ex.name.trim().toLowerCase();
+    if (!key) continue;
+    const existing = byName.get(key);
+    if (existing) {
+      // Only fill a blank muscle; never overwrite one the user already has.
+      if (!existing.muscle && ex.muscle) { existing.muscle = ex.muscle; changed++; }
+      continue;
+    }
+    const entry = { name: ex.name.trim(), muscle: ex.muscle || '', lastUsed: new Date().toISOString() };
+    exercises.push(entry);
+    byName.set(key, entry);
+    changed++;
   }
-  if (added > 0) persist(exercises);
+  if (changed > 0) persist(exercises);
 }
 
 export function getCustomExercises(): CustomExercise[] {

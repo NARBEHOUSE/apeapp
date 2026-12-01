@@ -39,6 +39,7 @@ import {
   getGoalDefaults,
 } from '../../utils/progression';
 import { EXERCISE_LIBRARY } from '../../data/exerciseLibrary';
+import { getCustomExercises } from '../../db/customExercises';
 
 const COMMON_MUSCLES = ['Abs', 'Back', 'Biceps', 'Calves', 'Cardio', 'Chest', 'Core', 'Forearms', 'Glutes', 'Hamstrings', 'Hip Flexors', 'Lats', 'Lower Back', 'Quadriceps', 'Shoulders', 'Traps', 'Triceps'];
 const CUSTOM_MUSCLES_KEY = 'fitos-custom-muscles';
@@ -124,20 +125,115 @@ function persistCustomFlag(flag: string) {
   }
 }
 
-function ExerciseNameAutocomplete({ value, onChange, onSelectLibrary }: {
+/** One pick in an exercise-name dropdown. */
+interface ExerciseOption {
+  name: string;
+  muscle: string;
+  secondaryMuscles?: string;
+  detail: string;
+  /** The user's own exercise, not one from the built-in library. */
+  mine: boolean;
+}
+
+/**
+ * Everything an exercise-name field can suggest: the built-in library, the exercises the
+ * user has saved before (every Save adds to that list), and names already typed into the
+ * program being edited, so a new exercise on Day 1 shows up on Day 2 before Save.
+ */
+interface ExerciseCatalog {
+  library: ExerciseOption[];
+  saved: ExerciseOption[];
+  /** exerciseId is set when the name comes from that exercise's own Name field. */
+  inProgram: { exerciseId?: string; option: ExerciseOption }[];
+}
+
+const LIBRARY_OPTIONS: ExerciseOption[] = EXERCISE_LIBRARY.map((ex) => ({
+  name: ex.name,
+  muscle: ex.muscles[0] || '',
+  secondaryMuscles: ex.muscles.slice(1).join(', ') || undefined,
+  detail: `${ex.muscles.join(', ')} · ${ex.equipment}`,
+  mine: false,
+}));
+const LIBRARY_NAMES = new Set(EXERCISE_LIBRARY.map((ex) => ex.name.toLowerCase()));
+
+function loadSavedExerciseOptions(): ExerciseOption[] {
+  return getCustomExercises()
+    .filter((ex) => ex.name.trim() && !LIBRARY_NAMES.has(ex.name.trim().toLowerCase()))
+    .map((ex) => ({ name: ex.name.trim(), muscle: ex.muscle || '', detail: ex.muscle || '', mine: true }));
+}
+
+function secondaryMusclesText(sec: string | string[] | undefined): string {
+  return Array.isArray(sec) ? sec.join(', ') : (sec || '');
+}
+
+/**
+ * Names matching the query, the user's own first. `exerciseId` is the exercise being
+ * edited, so a half-typed name never suggests itself; `exclude` drops names already used.
+ */
+function suggestExercises(
+  catalog: ExerciseCatalog,
+  query: string,
+  exerciseId: string,
+  exclude: string[] = [],
+  limit = 8,
+): ExerciseOption[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const seen = new Set(exclude.map((n) => n.trim().toLowerCase()).filter(Boolean));
+  const mine: ExerciseOption[] = [];
+  const library: ExerciseOption[] = [];
+  const consider = (option: ExerciseOption) => {
+    const key = option.name.trim().toLowerCase();
+    if (!key || seen.has(key) || !key.includes(q)) return;
+    seen.add(key);
+    (option.mine ? mine : library).push(option);
+  };
+  // The built-in entry wins a tie (it knows every muscle); then this program's latest
+  // version of a name, then the saved list.
+  catalog.library.forEach(consider);
+  for (const entry of catalog.inProgram) {
+    if (entry.exerciseId !== exerciseId) consider(entry.option);
+  }
+  catalog.saved.forEach(consider);
+  return [...mine, ...library].slice(0, limit);
+}
+
+function ExerciseSuggestionList({ options, onPick }: { options: ExerciseOption[]; onPick: (option: ExerciseOption) => void }) {
+  return (
+    <div className="absolute z-50 top-full left-0 right-0 mt-0.5 bg-surface border border-border rounded-xl shadow-lg max-h-44 overflow-y-auto">
+      {options.map((option) => (
+        <button
+          key={option.name}
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => onPick(option)}
+          className="w-full text-left px-3 py-2 hover:bg-surface-raised transition-colors first:rounded-t-xl last:rounded-b-xl"
+        >
+          <div className="text-sm font-medium flex items-center gap-1.5">
+            {option.name}
+            {option.mine && (
+              <span className="text-[0.5rem] px-1 rounded bg-accent/15 text-accent font-medium">My Exercise</span>
+            )}
+          </div>
+          {option.detail && <div className="text-[0.625rem] text-text-muted">{option.detail}</div>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function ExerciseNameAutocomplete({ value, exerciseId, catalog, onChange, onPick }: {
   value: string;
+  exerciseId: string;
+  catalog: ExerciseCatalog;
   onChange: (v: string) => void;
-  onSelectLibrary: (name: string, muscles: string[]) => void;
+  onPick: (option: ExerciseOption) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const query = value.trim().toLowerCase();
-  const filtered = query.length >= 1
-    ? EXERCISE_LIBRARY.filter((ex) => ex.name.toLowerCase().includes(query)).slice(0, 8)
-    : [];
+  const filtered = open ? suggestExercises(catalog, value, exerciseId) : [];
 
   return (
-    <div ref={ref} className="relative">
+    <div className="relative">
       <label className="label mb-1 block">Name</label>
       <input
         className="input-field text-sm"
@@ -147,21 +243,8 @@ function ExerciseNameAutocomplete({ value, onChange, onSelectLibrary }: {
         onFocus={() => setOpen(true)}
         onBlur={() => setTimeout(() => setOpen(false), 150)}
       />
-      {open && filtered.length > 0 && (
-        <div className="absolute z-50 top-full left-0 right-0 mt-0.5 bg-surface border border-border rounded-xl shadow-lg max-h-44 overflow-y-auto">
-          {filtered.map((ex) => (
-            <button
-              key={ex.name}
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => { onSelectLibrary(ex.name, ex.muscles); setOpen(false); }}
-              className="w-full text-left px-3 py-2 hover:bg-surface-raised transition-colors first:rounded-t-xl last:rounded-b-xl"
-            >
-              <div className="text-sm font-medium">{ex.name}</div>
-              <div className="text-[0.625rem] text-text-muted">{ex.muscles.join(', ')} · {ex.equipment}</div>
-            </button>
-          ))}
-        </div>
+      {filtered.length > 0 && (
+        <ExerciseSuggestionList options={filtered} onPick={(option) => { onPick(option); setOpen(false); }} />
       )}
     </div>
   );
@@ -210,8 +293,21 @@ function FlagAutocomplete({ value, onChange }: { value: string; onChange: (v: st
   );
 }
 
-function AlternativesInput({ value, onChange }: { value: string[]; onChange: (alts: string[]) => void }) {
+function AlternativesInput({ value, onChange, suggest }: {
+  value: string[];
+  onChange: (alts: string[]) => void;
+  /** Matching exercise names, minus this exercise and the alternatives it already has. */
+  suggest: (query: string) => ExerciseOption[];
+}) {
   const [newAlt, setNewAlt] = useState('');
+  const [open, setOpen] = useState(false);
+  const filtered = open ? suggest(newAlt) : [];
+  const addAlt = (name: string) => {
+    const alt = name.trim();
+    if (alt && !value.some((a) => a.toLowerCase() === alt.toLowerCase())) onChange([...value, alt]);
+    setNewAlt('');
+    setOpen(false);
+  };
   return (
     <div>
       <label className="label mb-1 block">Alternatives (optional)</label>
@@ -232,25 +328,28 @@ function AlternativesInput({ value, onChange }: { value: string[]; onChange: (al
         </div>
       )}
       <div className="flex gap-1.5">
-        <input
-          className="input-field text-sm flex-1"
-          value={newAlt}
-          onChange={(e) => setNewAlt(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && newAlt.trim()) {
-              e.preventDefault();
-              if (!value.includes(newAlt.trim())) onChange([...value, newAlt.trim()]);
-              setNewAlt('');
-            }
-          }}
-          placeholder="Type name, press Enter to add"
-        />
+        <div className="relative flex-1">
+          <input
+            className="input-field text-sm"
+            value={newAlt}
+            onChange={(e) => { setNewAlt(e.target.value); setOpen(true); }}
+            onFocus={() => setOpen(true)}
+            onBlur={() => setTimeout(() => setOpen(false), 150)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && newAlt.trim()) {
+                e.preventDefault();
+                addAlt(newAlt);
+              }
+            }}
+            placeholder="Type name, press Enter to add"
+          />
+          {filtered.length > 0 && (
+            <ExerciseSuggestionList options={filtered} onPick={(option) => addAlt(option.name)} />
+          )}
+        </div>
         <button
           type="button"
-          onClick={() => {
-            if (newAlt.trim() && !value.includes(newAlt.trim())) onChange([...value, newAlt.trim()]);
-            setNewAlt('');
-          }}
+          onClick={() => addAlt(newAlt)}
           className="px-3 py-2 rounded-xl bg-surface-raised text-text-secondary text-xs font-medium hover:bg-surface active:scale-95 transition-all"
         >
           Add
@@ -298,6 +397,8 @@ function SortableExercise({
   goalType,
   durationWeeks,
   allMuscles,
+  catalog,
+  singleDay,
   onUpdate,
   onRemove,
 }: {
@@ -305,10 +406,15 @@ function SortableExercise({
   goalType: string;
   durationWeeks: number;
   allMuscles: string[];
+  catalog: ExerciseCatalog;
+  singleDay: boolean;
   onUpdate: (id: string, updates: Partial<Exercise>) => void;
   onRemove: (id: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  // The trash can sits right beside the expand chevron, so a slip must not cost an exercise.
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const displayName = exercise.name.trim() || (exercise.exerciseType === 'cardio' ? 'Untitled Cardio' : 'Untitled Exercise');
   const {
     attributes,
     listeners,
@@ -344,7 +450,7 @@ function SortableExercise({
           className="flex-1 text-left min-w-0"
         >
           <span className="text-sm font-medium truncate block">
-            {exercise.name || (exercise.exerciseType === 'cardio' ? 'Untitled Cardio' : 'Untitled Exercise')}
+            {displayName}
           </span>
           <span className="text-xs text-text-secondary">
             {exercise.exerciseType === 'cardio' ? (
@@ -368,12 +474,23 @@ function SortableExercise({
           {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
         </button>
         <button
-          onClick={() => onRemove(exercise.id)}
+          onClick={() => setConfirmRemove(true)}
           className="p-1 text-text-muted hover:text-danger transition-colors"
+          aria-label={`Remove ${displayName}`}
         >
           <Trash2 size={14} />
         </button>
       </div>
+
+      <ConfirmDialog
+        open={confirmRemove}
+        onClose={() => setConfirmRemove(false)}
+        onConfirm={() => onRemove(exercise.id)}
+        title="Remove Exercise"
+        message={`Remove "${displayName}" from this ${singleDay ? 'workout' : 'day'}?`}
+        confirmText="Remove"
+        danger
+      />
 
       {expanded && exercise.exerciseType === 'cardio' ? (
         <div className="px-3 pb-3 space-y-3 border-t border-border pt-3">
@@ -431,11 +548,13 @@ function SortableExercise({
         <div className="px-3 pb-3 space-y-3 border-t border-border pt-3">
           <ExerciseNameAutocomplete
             value={exercise.name}
+            exerciseId={exercise.id}
+            catalog={catalog}
             onChange={(v) => onUpdate(exercise.id, { name: v })}
-            onSelectLibrary={(name, muscles) => onUpdate(exercise.id, {
-              name,
-              muscle: muscles[0] || exercise.muscle,
-              secondaryMuscles: muscles.slice(1).join(', ') || exercise.secondaryMuscles,
+            onPick={(option) => onUpdate(exercise.id, {
+              name: option.name,
+              muscle: option.muscle || exercise.muscle,
+              secondaryMuscles: option.secondaryMuscles || exercise.secondaryMuscles,
             })}
           />
           <div className="grid grid-cols-3 gap-3">
@@ -486,6 +605,7 @@ function SortableExercise({
           <AlternativesInput
             value={exercise.alternatives || []}
             onChange={(alts) => onUpdate(exercise.id, { alternatives: alts.length > 0 ? alts : undefined })}
+            suggest={(query) => suggestExercises(catalog, query, exercise.id, [exercise.name, ...(exercise.alternatives || [])])}
           />
           <div>
             <label className="label mb-1 block">Note (optional)</label>
@@ -553,6 +673,7 @@ function DayEditor({
   goalType,
   durationWeeks,
   allMuscles,
+  catalog,
   onUpdateDay,
   onRemoveDay,
   onDuplicateDay,
@@ -568,6 +689,7 @@ function DayEditor({
   goalType: string;
   durationWeeks: number;
   allMuscles: string[];
+  catalog: ExerciseCatalog;
   /** The workout IS this day, so it opens expanded and can't be collapsed or removed. */
   singleDay?: boolean;
   onUpdateDay: (dayId: string, updates: Partial<WorkoutDay>) => void;
@@ -716,6 +838,8 @@ function DayEditor({
                       goalType={goalType}
                       durationWeeks={durationWeeks}
                       allMuscles={allMuscles}
+                      catalog={catalog}
+                      singleDay={singleDay}
                       onUpdate={(exId, updates) =>
                         onUpdateExercise(day.id, exId, updates)
                       }
@@ -982,6 +1106,37 @@ export function ProgramEditor({ program, mode = 'program', savedWorkouts = [], o
     return Array.from(set).sort();
   }, [editedProgram.days]);
 
+  // Read once per editor session; names added while editing come in through inProgram.
+  const [savedExercises] = useState(loadSavedExerciseOptions);
+  const catalog = useMemo<ExerciseCatalog>(() => {
+    const inProgram: ExerciseCatalog['inProgram'] = [];
+    for (const day of editedProgram.days) {
+      for (const ex of day.exercises) {
+        const name = ex.name.trim();
+        if (name) {
+          inProgram.push({
+            exerciseId: ex.id,
+            option: {
+              name,
+              muscle: ex.muscle,
+              secondaryMuscles: secondaryMusclesText(ex.secondaryMuscles) || undefined,
+              detail: ex.muscle,
+              mine: !LIBRARY_NAMES.has(name.toLowerCase()),
+            },
+          });
+        }
+        for (const alt of ex.alternatives || []) {
+          const altName = alt.trim();
+          if (altName) {
+            // An alternative is a swap for the same slot, so it trains the same muscle.
+            inProgram.push({ option: { name: altName, muscle: ex.muscle, detail: ex.muscle, mine: !LIBRARY_NAMES.has(altName.toLowerCase()) } });
+          }
+        }
+      }
+    }
+    return { library: LIBRARY_OPTIONS, saved: savedExercises, inProgram };
+  }, [editedProgram.days, savedExercises]);
+
   const handleSave = () => {
     const allFound: string[] = [];
     for (const day of editedProgram.days) {
@@ -1150,6 +1305,7 @@ export function ProgramEditor({ program, mode = 'program', savedWorkouts = [], o
                       goalType={editedProgram.goal?.type || 'custom'}
                       durationWeeks={editedProgram.suggestedDurationWeeks || 8}
                       allMuscles={allMuscles}
+                      catalog={catalog}
                       singleDay={isWorkout}
                       onUpdateDay={updateDay}
                       onRemoveDay={removeDay}
