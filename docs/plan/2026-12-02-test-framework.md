@@ -53,7 +53,7 @@ To check that the tests catch real bugs, not only that they pass: change one thi
 - [x] (2026-12-02) Mutation check: 41 deliberate breaks across the five files and the time-zone setting. The suite failed on 40; the one it missed cannot happen with real data (see Surprises).
 - [x] (2026-12-02) "Tests" job added to `ci.yml`.
 - [x] (2026-12-02) `CLAUDE.md` and the `ape-feature-work` skill updated.
-- [ ] "Tests" check confirmed green on the pull request.
+- [x] (2026-12-02) "Tests" check green on pull request #11, alongside the build and the lint. The job ran on Node 20.20.2 and all five test files passed.
 
 ## Surprises and discoveries
 
