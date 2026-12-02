@@ -102,10 +102,10 @@ A client shares a Drive folder (`APE Coach Share/Coach - <email>/`) containing `
 
 ## Data safety
 
-User data here is irreplaceable and there is no server copy to fall back on. Two project skills in `.agents/skills/` hold the working rules. They are written for Codex, so Claude Code does not load them automatically; read them directly.
+User data here is irreplaceable and there is no server copy to fall back on. Two project skills in `.claude/skills/` hold the working rules. Claude Code loads them on its own; use them when the work matches.
 
-- `.agents/skills/ape-feature-work/SKILL.md` for any change under `fitness-app/src`.
-- `.agents/skills/ape-data-safety/SKILL.md` and its `references/data-map.md` before touching profiles, IndexedDB, localStorage keys, backup or import, Drive sync, coach sharing, delete flows, or API-key handling.
+- `ape-feature-work` for any change under `fitness-app/src`.
+- `ape-data-safety`, with its `references/data-map.md`, before touching profiles, IndexedDB, localStorage keys, backup or import, Drive sync, coach sharing, delete flows, or API-key handling.
 
 The rules that matter most:
 
