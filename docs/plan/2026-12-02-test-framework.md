@@ -2,7 +2,7 @@
 
 - **Status:** Shipped
 - **Started:** 2026-12-02
-- **Pull requests:** added when the pull request is opened
+- **Pull requests:** #11
 
 ## Purpose
 
