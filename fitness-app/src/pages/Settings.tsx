@@ -38,6 +38,7 @@ import type { Profile, BodyStats, FitnessGoal, ActivityLevel, Gender, MacroTarge
 import { useGoogleAuth } from '../contexts/GoogleAuthContext';
 import { useLocalBackup } from '../contexts/useLocalBackup';
 import { hasCoachScope, requestCoachAccess, requireAccessToken } from '../utils/googleAuth';
+import { nextReconnectAt } from '../utils/syncSchedule';
 import { useCoach } from '../hooks/useCoach';
 import { ClientView } from '../components/coach/ClientView';
 import { CoachHistory as CoachHistoryComponent } from '../components/coach/CoachHistory';
@@ -913,6 +914,23 @@ export function Settings({ profile, onUpdateProfile, onSetMacroTargetHistory, pr
     return new Date(iso).toLocaleDateString();
   };
 
+  const syncStatusLabel = () => {
+    switch (syncStatus) {
+      case 'syncing': return 'Syncing...';
+      case 'synced': return 'Synced';
+      case 'error': return 'Sync failed';
+      case 'waiting': {
+        const due = nextReconnectAt(lastSynced);
+        return due
+          ? `Backs up after ${new Date(due).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+          : 'Waiting to back up';
+      }
+      case 'pending': return 'Waiting to back up';
+      case 'behind': return 'Newer changes on Drive';
+      default: return 'Idle';
+    }
+  };
+
   return (
     <div className="space-y-3 pb-24">
       {/* Google Account */}
@@ -944,13 +962,15 @@ export function Settings({ profile, onUpdateProfile, onSetMacroTargetHistory, pr
                       <Check size={14} className="text-success" />
                     ) : syncStatus === 'error' ? (
                       <X size={14} className="text-danger" />
+                    ) : syncStatus === 'waiting' ? (
+                      <Cloud size={14} className="text-accent-blue" />
                     ) : syncStatus === 'pending' || syncStatus === 'behind' ? (
                       <CloudOff size={14} className="text-warning" />
                     ) : (
                       <Cloud size={14} className="text-text-muted" />
                     )}
                     <span className="text-xs text-text-secondary">
-                      {syncStatus === 'syncing' ? 'Syncing...' : syncStatus === 'synced' ? 'Synced' : syncStatus === 'error' ? 'Sync failed' : syncStatus === 'pending' ? 'Waiting to back up' : syncStatus === 'behind' ? 'Newer changes on Drive' : 'Idle'}
+                      {syncStatusLabel()}
                     </span>
                   </div>
                   <span className="text-[0.625rem] text-text-muted">
@@ -969,7 +989,7 @@ export function Settings({ profile, onUpdateProfile, onSetMacroTargetHistory, pr
                 </button>
 
                 <p className="text-[0.6875rem] text-text-muted">
-                  Changes back up to Google Drive within seconds while you use the app. Google needs a quick reconnect about once an hour; if a backup is waiting, a banner appears at the top.
+                  Changes back up to Google Drive within seconds while Google's connection is open, which lasts about an hour. After that, changes stay saved on this device until 6 hours after the last backup, then your next tap reconnects (a Google window may flash briefly). Tap Sync Now to back up right away. If a backup is overdue, a banner appears at the top.
                 </p>
 
                 <div className="p-3 rounded-xl bg-surface-raised border border-border space-y-2">

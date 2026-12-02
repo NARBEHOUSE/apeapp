@@ -27,11 +27,24 @@ import {
 import { loadApiKey, clearKeyFromMemory, revokeSession } from '../utils/apiKeyManager';
 import { today } from '../utils/dateHelpers';
 import { hashPayload } from '../utils/payloadHash';
+import { backupOverdue } from '../utils/syncSchedule';
 
-// 'pending': this device has changes Drive doesn't, and uploading them is waiting
-// on a Google reconnect (see the tap-to-reconnect effect below). 'behind': another
-// device uploaded since this one last synced, so this one must load that first.
-type SyncStatus = 'idle' | 'syncing' | 'synced' | 'pending' | 'behind' | 'error';
+// 'waiting': this device has changes Drive doesn't, Google's hourly token has
+// lapsed, and the last backup is recent enough that they wait (utils/syncSchedule.ts)
+// instead of flashing Google's popup now. 'pending': the same, but the backup is
+// overdue, so the next tap reconnects (see the tap-to-reconnect effects below).
+// 'behind': another device uploaded since this one last synced, so this one must
+// load that first.
+type SyncStatus = 'idle' | 'syncing' | 'synced' | 'waiting' | 'pending' | 'behind' | 'error';
+
+// Changes this device holds that are waiting on a lapsed Google token.
+function waitingStatus(): SyncStatus {
+  return backupOverdue(localStorage.getItem('fitos-last-synced')) ? 'pending' : 'waiting';
+}
+
+function isBackupOverdue(): boolean {
+  return backupOverdue(localStorage.getItem('fitos-last-synced'));
+}
 
 // Fingerprint of the last payload Drive accepted from this device. Outside the
 // fitos- prefix so it's never itself part of the synced settings.
@@ -218,7 +231,7 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
       if (!token) {
         // Google's access token lasts an hour and can't be renewed in the
         // background, so flag the waiting changes instead of skipping them.
-        setSyncStatus(unchanged ? 'synced' : 'pending');
+        setSyncStatus(unchanged ? 'synced' : waitingStatus());
         return;
       }
 
@@ -265,7 +278,7 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
       console.error('Sync push failed:', err);
       if (err instanceof Error && err.message === 'TOKEN_EXPIRED') {
         invalidateAccessToken();
-        setSyncStatus('pending');
+        setSyncStatus(waitingStatus());
       } else {
         setSyncStatus('error');
       }
@@ -407,14 +420,15 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
   }, [pushToCloud]);
 
   // Upload a few seconds after each logged entry instead of waiting for the timer.
-  // A save comes from a tap, so if Google's token has lapsed, reconnect right then:
-  // the entry reaches Drive now, not on a later tap that never comes if the app
-  // gets closed.
+  // A save comes from a tap, so if Google's token has lapsed and the last backup
+  // is overdue, reconnect right then. Within the wait (utils/syncSchedule.ts) the
+  // entry stays on this device until a later tap, so Google's popup doesn't flash
+  // on every save.
   useEffect(() => {
     if (!user) return;
     let debounce: ReturnType<typeof setTimeout> | null = null;
     const handle = () => {
-      if (!getAccessToken() && navigator.userActivation?.isActive && tryAutoReconnect()) return;
+      if (!getAccessToken() && navigator.userActivation?.isActive && isBackupOverdue() && tryAutoReconnect()) return;
       if (debounce) clearTimeout(debounce);
       debounce = setTimeout(() => pushToCloud(), 3_000);
     };
@@ -426,12 +440,15 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
   }, [user, pushToCloud, tryAutoReconnect]);
 
   // Changes can also wait on a lapsed token without a save event behind them
-  // (settings, food library), so while any are pending the next tap reconnects.
+  // (settings, food library), and a wait turns overdue while the app sits open or
+  // in the background. So while any are waiting, the first tap once the backup is
+  // overdue reconnects: usually the first tap after opening the app.
   useEffect(() => {
-    if (!user || syncStatus !== 'pending' || autoReconnectTriedRef.current) return;
+    if (!user || (syncStatus !== 'pending' && syncStatus !== 'waiting') || autoReconnectTriedRef.current) return;
     const handle = (e: MouseEvent) => {
       // Sync controls start their own reconnect; two at once would race.
       if (e.target instanceof Element && e.target.closest('[data-sync-action]')) return;
+      if (!isBackupOverdue()) return;
       document.removeEventListener('click', handle, true);
       tryAutoReconnect();
     };
@@ -451,12 +468,12 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
     window.location.reload();
   }, []);
 
+  // Leaving the app uploads what an open token allows. Coming back re-checks the
+  // status at once, since a wait may have turned overdue in the background.
   useEffect(() => {
     if (!user) return;
     const handle = () => {
-      if (document.visibilityState === 'hidden') {
-        pushToCloud();
-      }
+      pushToCloud();
     };
     document.addEventListener('visibilitychange', handle);
     return () => document.removeEventListener('visibilitychange', handle);
