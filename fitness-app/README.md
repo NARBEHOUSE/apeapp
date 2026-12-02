@@ -33,8 +33,9 @@ APE is the only fitness app that lets you supply your own AI API key. This means
 
 - **No AI subscription** — pay your provider directly, only for what you use
 - **No lock-in** — switch providers anytime from Settings
-- **Full privacy** — your key never leaves your device; API calls go directly from your browser to the provider
-- **Model choice** — use the latest Claude, GPT-4o, Gemini, Llama, or any OpenRouter-compatible model
+- **Direct calls** — requests go straight from your browser to the provider, never through an APE server
+- **Encrypted key storage** — your key is encrypted in your browser, and only the encrypted copy is stored (in APE's key service, under your Google account) so it is there on your other devices. It is never included in Google Drive sync or backup files
+- **Provider choice** — Claude, GPT-4o, or Gemini, directly or through OpenRouter
 
 ### Supported Providers
 
@@ -43,12 +44,11 @@ APE is the only fitness app that lets you supply your own AI API key. This means
 | Anthropic (Claude) | `sk-ant-` | ✅ | claude-sonnet-4-6 |
 | OpenAI | `sk-` | ✅ | gpt-4o |
 | OpenRouter | `sk-or-` | ✅ | anthropic/claude-sonnet-4-6 |
-| Groq | `gsk_` | ❌ | llama-3.3-70b-versatile |
 | Google Gemini | `AIza` | ✅ | gemini-2.0-flash |
 
-APE auto-detects your provider from the key prefix — no dropdown needed. Paste your key in Settings → AI & API.
+APE auto-detects your provider from the key prefix — no dropdown needed. Sign in with Google, then paste your key in Settings → API Keys. Each provider uses the default model above.
 
-Get a key: [Anthropic](https://console.anthropic.com) · [OpenAI](https://platform.openai.com) · [OpenRouter](https://openrouter.ai) · [Groq](https://console.groq.com) · [Google AI Studio](https://aistudio.google.com)
+Get a key: [Anthropic](https://console.anthropic.com) · [OpenAI](https://platform.openai.com) · [OpenRouter](https://openrouter.ai) · [Google AI Studio](https://aistudio.google.com)
 
 ---
 
@@ -56,11 +56,12 @@ Get a key: [Anthropic](https://console.anthropic.com) · [OpenAI](https://platfo
 
 | Layer | Technology |
 |---|---|
-| Framework | React 18 + TypeScript + Vite |
+| Framework | React 19 + TypeScript + Vite |
 | Styling | Tailwind CSS |
 | Local data | IndexedDB via idb, localStorage |
 | Cloud sync | Google OAuth 2.0 + Google Drive API |
 | AI proxy | None — direct browser-to-provider calls |
+| AI key storage | Encrypted in the browser (AES-GCM); ciphertext stored via Cloudflare Worker |
 | Food data | USDA FoodData Central via Cloudflare Worker proxy |
 | Hosting | GitHub Pages |
 | PWA | Vite PWA plugin (Workbox) |
@@ -69,9 +70,9 @@ Get a key: [Anthropic](https://console.anthropic.com) · [OpenAI](https://platfo
 
 ## Privacy
 
-APE has no backend servers. All user data lives in your browser's local storage (IndexedDB / localStorage) or your own Google Drive account. NARBE LLC does not collect, store, access, or transmit any user data to its own servers.
+APE has no application server and no database of your fitness data. Everything you log lives in your browser's local storage (IndexedDB / localStorage) or your own Google Drive account. NARBE LLC does not collect, store, or access it.
 
-AI API keys are stored only on your device and are explicitly excluded from Google Drive sync data.
+Two small Cloudflare Workers support the app: a proxy for USDA food search, and a key service that holds the encrypted copy of your AI API key. The key is encrypted in your browser before it is sent, and it is excluded from Google Drive sync data and backup files.
 
 → [Full Privacy Policy](https://narbehouse.github.io/apeapp/#/privacy)
 

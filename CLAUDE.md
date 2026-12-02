@@ -1,0 +1,118 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+APE (Aesthetic Physique Enthusiast) is a local-first fitness tracker PWA: workouts, nutrition, progress photos, and bring-your-own-key AI features. There is no APE backend. The app is a browser-only React SPA whose data lives in IndexedDB and localStorage, with optional sync to the user's own Google Drive.
+
+- `fitness-app/` is the app (React 19, TypeScript 6, Vite 8, Tailwind 3, react-router 7, `idb`).
+- `landing.html` and `images/` at the repo root are the marketing page.
+- `FITNESS_APP_BRIEF.md` is the original build brief from when the app was called "FitOS". It is history, not a current spec. The old name survives in the `fitos-` storage prefix and the `fitos-db` database name.
+
+## Commands
+
+Run everything from `fitness-app/`.
+
+```bash
+npm ci             # install; needed after the lockfile changes
+npm run dev        # Vite dev server
+npm run build      # tsc -b && vite build (the build is the type check)
+npm run lint       # eslint .
+npx eslint src/path/to/File.tsx   # lint only the files you touched
+npm run preview    # serve the production build
+```
+
+- There is no test framework and there are no test files. Verification is lint, build, and exercising the change in a browser. Do not report tests as passing.
+- `npm run lint` is not clean on `main`: it reports dozens of existing errors, all from the React-hooks v7 rules (`set-state-in-effect`, `static-components`, `purity`, and similar) and `react-refresh`. CI does not run lint. Lint the files you changed and do not add new errors.
+- Offline and install behavior only exists in the production build, so check PWA changes with `npm run build && npm run preview`, not the dev server.
+
+## Deployment
+
+Every push to `main` is a production release: `.github/workflows/deploy.yml` builds and publishes to GitHub Pages at apenth.com.
+
+The workflow rearranges the build output. The built app's `index.html` is renamed to `app.html`, and the root `landing.html` becomes the site's `index.html`. So the app is served at `/` in development and at `/app.html` in production. The PWA `start_url` and the Workbox `navigateFallback` in `vite.config.ts` both point at `app.html`, and the app uses `HashRouter` so its routes work at either path.
+
+## Architecture
+
+### Component tree and state
+
+There is no state library. `App.tsx` wires it together:
+
+`GoogleAuthProvider` → `useProfile()` → with no active profile, `ProfileSelector` (rendered outside any router) → otherwise `HashRouter` → `LocalBackupProvider` → `Layout` → page.
+
+Pages receive the active `profile` and `onUpdateProfile` as props. A typical change runs page or component → hook in `src/hooks` → `src/db/*` or `src/utils/*` → storage, so trace the whole path instead of patching the visible component.
+
+The bottom-nav labels differ from the route names: Home `/dashboard`, Train `/workout`, Eat `/nutrition`, Track `/progress`, More `/settings`. Commit messages and bug reports use the labels.
+
+### Persistence has two tiers
+
+1. **IndexedDB `fitos-db`** (`src/db/index.ts`): `workoutSessions`, `foodEntries`, `measurements`, `progressPhotos`, `checkIns`, `steps`, `water`, `programs`. Records carry `profileId` and are read through `by-profile` and `by-profile-date` indexes. `programs` is the exception: it is shared across profiles, holds both programs and standalone workouts (split on `kind`, see `utils/workoutLibrary.ts`), and its built-in entries are seeded from `src/data/programs/*.json`.
+2. **localStorage**: the profile list itself (`fitos-profiles`, including macro targets and their history), the active profile, settings, and per-profile collections keyed `fitos-<collection>-<profileId>` (food history, saved meals, recipes, food notes, meal plans). Several modules under `src/db/` are localStorage-backed despite the directory name.
+
+The key prefix is meaningful:
+
+- `fitos-*` is user data and settings. Sync and backup sweep up every `fitos-*` key that is not on the `SKIP_SYNC` list in `utils/googleDrive.ts`, and `clearAllData` deletes them all.
+- `ape-*` is device-local bookkeeping (sync hash, Drive version, Worker session, backup hash). It is kept outside the `fitos-` prefix on purpose so it is never synced or backed up.
+
+Pick the prefix deliberately when adding a key, and add device-only or sensitive `fitos-*` keys to the skip lists on both the gather and restore sides.
+
+### Saves signal sync through a window event
+
+Write functions in `src/db/*` dispatch a `window` event named `ape-data-saved`. `GoogleAuthContext` listens and uploads to Drive a few seconds later, `LocalBackupContext` writes the backup folder, and `Dashboard` refreshes. A new write path that does not dispatch the event only reaches Drive on the two-minute timer or when the app is hidden.
+
+### Two kinds of profile
+
+- A profile with `googleEmail` belongs to a Google account and syncs to Drive.
+- A profile without it is local-only. `LocalBackupProvider` backs it up to a user-chosen folder (File System Access API) or a downloaded JSON file.
+
+`createProfile` refuses a sixth profile.
+
+### Drive sync
+
+`contexts/GoogleAuthContext.tsx` holds the policy and `utils/googleDrive.ts` holds the Drive calls and serializers.
+
+- Sync is whole-payload, not per-record. `gatherAllData` serializes the account's profiles, `hashPayload` fingerprints the result, and an unchanged payload is not uploaded. The file is `ape-sync-data.json` in Drive's `appDataFolder`.
+- Before uploading, a device compares Drive's `modifiedTime` with the version it last saw. If another device uploaded since, it loads that copy first: immediately at launch, or after the user taps the "behind" banner mid-session. Loading ends in `window.location.reload()`.
+- `restoreAllData` only adds or overwrites entries and never deletes them. How the profile list is reconciled depends on the source (account sync, dated snapshot, or backup file); the rules are in the comment above that function.
+- A Google access token lasts an hour and can only be renewed from a popup during a user tap. That constraint is the reason for the `pending` status and the tap-to-reconnect code.
+- The first upload each day also files a dated snapshot. Thirty are kept, without photos.
+
+There are three serialized formats, each with a marker and a version: `_apeSync` (Drive), `_apeBackup` (backup files), and `_apeCoachShare` (coach mode). The first two share `gatherProfilesData` and are both read by `restoreAllData`. `importData` in `utils/exportImport.ts` also still reads version 1 backups.
+
+### Coach mode
+
+A client shares a Drive folder (`APE Coach Share/Coach - <email>/`) containing `ape-coach-share.json`. The coach reads it and writes `pendingChanges` (macro targets, programs, notes); the client app accepts or rejects them. The logic is in `hooks/useCoach.ts`. Each coach gets a separate folder so one coach can never see another's data, and coaches sign in with the broader `drive` scope.
+
+### AI and external services
+
+- Every AI request goes through `callAI` in `utils/aiAdapter.ts`, as a direct browser-to-provider `fetch`. The provider is inferred from the key prefix by `detectProvider` (Anthropic, OpenAI, OpenRouter, Gemini), and model IDs are hardcoded in `MODELS`.
+- The plaintext key exists only in a module variable in `utils/apiKeyManager.ts`. An AES-GCM encrypted copy is stored through a Cloudflare Worker and tied to the Google account, so AI features need a Google sign-in. Old localStorage keys are migrated to the Worker on first load.
+- USDA food search goes through a second Worker proxy (`utils/usda.ts`); Open Food Facts is called directly.
+- The Worker source is not in this repo. It lives in the gitignored `cloudflare (donotupload to github)/` folder.
+
+## Conventions that cause bugs when missed
+
+- **Dates are local calendar days.** Logged records store `YYYY-MM-DD` strings in the user's local time. Use `today()` and `localDateStr()` from `utils/dateHelpers.ts`. `new Date().toISOString().split('T')[0]` is a UTC date, so it can be a day off from the user's calendar, and it has already caused wrong-day bugs. Many call sites still use it; do not copy them. Weeks start on Monday.
+- **Weights are stored in pounds.** Convert at the UI edge with `utils/units.ts` or `useWeightUnit`.
+- **Colors come from the theme.** Tailwind colors such as `bg-surface` and `text-text-primary` map to CSS variables that `data-theme` on `<html>` switches (`utils/themes.ts`, `src/index.css`). There are eight themes, including light ones, so use the semantic classes instead of hex values.
+- **TypeScript settings.** `verbatimModuleSyntax` requires `import type` for types, and `erasableSyntaxOnly` rules out enums and constructor parameter properties. A leading underscore marks a deliberately unused binding.
+- **Editing a program must not rewrite history.** `saveProgram` and `deleteProgram` call `freezeSessionHistory` first so past sessions keep their exercise names; keep that order.
+- **Commit messages** use a `fix:`, `feat:`, or `refactor:` prefix followed by the user-visible behavior in plain words. The body says what the user saw and what changed.
+
+## Data safety
+
+User data here is irreplaceable and there is no server copy to fall back on. Two project skills in `.agents/skills/` hold the working rules. They are written for Codex, so Claude Code does not load them automatically; read them directly.
+
+- `.agents/skills/ape-feature-work/SKILL.md` for any change under `fitness-app/src`.
+- `.agents/skills/ape-data-safety/SKILL.md` and its `references/data-map.md` before touching profiles, IndexedDB, localStorage keys, backup or import, Drive sync, coach sharing, delete flows, or API-key handling.
+
+The rules that matter most:
+
+- A new persisted field or store needs a decision for every lifecycle path: types, CRUD, profile filtering, backup export and import, Drive gather and restore, coach share, clear-profile, and clear-all.
+- IndexedDB upgrades are additive and guarded by existence checks. Bump the version in `openDB` and never drop a store or field without a migration the user approved.
+- Old backups and sync payloads must stay readable. Tolerate missing fields, and bump a format version only when its meaning changes.
+- API keys, OAuth tokens, and device state never go into sync, backups, coach shares, logs, or commits.
+- Test with at least two profiles; profile-owned records are always filtered by `profileId`.
+- `MF exports/` (gitignored) contains real personal exports. Never read it into fixtures or reproduce its contents.
+- Stop and ask before a destructive migration, a lossy conflict policy, a change to the privacy model, or a compatibility break.
