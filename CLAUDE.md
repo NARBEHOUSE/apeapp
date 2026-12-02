@@ -24,7 +24,8 @@ npm run preview    # serve the production build
 ```
 
 - There is no test framework and there are no test files. Verification is lint, build, and exercising the change in a browser. Do not report tests as passing.
-- `npm run lint` is not clean on `main`: it reports dozens of existing errors, all from the React-hooks v7 rules (`set-state-in-effect`, `static-components`, `purity`, and similar) and `react-refresh`. CI does not run lint. Lint the files you changed and do not add new errors.
+- `npm run lint` passes only because the errors that already existed are recorded in `fitness-app/eslint-suppressions.json` (all React-hooks v7 rules such as `set-state-in-effect`, `static-components`, and `purity`, plus `react-refresh`). A new error fails. When you fix a recorded error, run `npx eslint . --prune-suppressions` and commit the smaller file, or lint fails with "suppressions left that do not occur anymore". Never use `--suppress-all` or `--suppress-rule` to hide a new error.
+- Every pull request into `main` runs `.github/workflows/ci.yml`: the build and the lint above, as two separate checks.
 - Offline and install behavior only exists in the production build, so check PWA changes with `npm run build && npm run preview`, not the dev server.
 
 ## Deployment

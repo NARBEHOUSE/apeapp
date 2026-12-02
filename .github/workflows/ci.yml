@@ -1,0 +1,63 @@
+name: Pull request checks
+
+# Runs on every pull request into main. Merging to main deploys to production
+# (see deploy.yml), so this is the last automatic check before a release.
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Type check and build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: fitness-app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: fitness-app/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      # tsc -b && vite build: the same command the deploy runs.
+      - name: Build
+        run: npm run build
+
+  lint:
+    name: Lint (no new errors)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: fitness-app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: fitness-app/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Errors that existed before this check was added are recorded in
+      # eslint-suppressions.json and do not fail. A new error does. Fixing a
+      # recorded error also fails until the file is trimmed with
+      # `npx eslint . --prune-suppressions`, so the list only gets shorter.
+      - name: Lint
+        run: npm run lint
