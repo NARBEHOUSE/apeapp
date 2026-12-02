@@ -4,6 +4,8 @@ interface USDAFood {
   fdcId: number;
   description: string;
   brandName?: string;
+  servingSize?: number;
+  servingSizeUnit?: string;
   foodNutrients: { nutrientId: number; value: number }[];
 }
 
@@ -16,6 +18,20 @@ export interface ParsedFood {
   carbsPer100g: number;
   fatPer100g: number;
   fiberPer100g: number;
+  /** The manufacturer's label serving in grams, when the product data has one. */
+  servingGrams?: number;
+}
+
+/**
+ * A label serving we can use, in grams. Millilitres count as grams, the same way the
+ * per-100 values for drinks already do. Anything else (or nonsense) gives undefined.
+ */
+export function labelServingGrams(size: unknown, unit: unknown): number | undefined {
+  const n = typeof size === 'number' ? size : parseFloat(String(size ?? ''));
+  if (!Number.isFinite(n) || n <= 0 || n > 2000) return undefined;
+  const u = String(unit || 'g').trim().toLowerCase();
+  if (!['g', 'grm', 'gm', 'ml', 'mlt'].includes(u)) return undefined;
+  return Math.round(n * 10) / 10;
 }
 
 const NUTRIENT_IDS = {
@@ -40,6 +56,7 @@ function parseFoods(foods: USDAFood[]): ParsedFood[] {
     carbsPer100g: Math.round(getNutrientValue(food.foodNutrients, NUTRIENT_IDS.carbs) * 10) / 10,
     fatPer100g: Math.round(getNutrientValue(food.foodNutrients, NUTRIENT_IDS.fat) * 10) / 10,
     fiberPer100g: Math.round(getNutrientValue(food.foodNutrients, NUTRIENT_IDS.fiber) * 10) / 10,
+    servingGrams: labelServingGrams(food.servingSize, food.servingSizeUnit),
   }));
 }
 

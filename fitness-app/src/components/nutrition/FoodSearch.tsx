@@ -1,29 +1,54 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { Search, Loader2, ChevronRight, Barcode, Clock, ArrowLeft } from 'lucide-react';
 import { ManualEntry } from './ManualEntry';
-import { searchFoodsWithFallback, lookupBarcodeWithFallback } from '../../utils/usda';
+import { searchFoodsWithFallback, lookupBarcodeWithFallback, type FoodWithSource } from '../../utils/usda';
 import { FOOD_DATABASE, type BuiltInFood } from '../../data/foods';
-import { searchSavedFoods, saveFoodToHistory, lookupByBarcode as lookupLocalBarcode, getCustomEmoji } from '../../db/foodHistory';
+import { searchSavedFoods, saveFoodToHistory, lookupByBarcode as lookupLocalBarcode, getCustomEmoji, updateSavedFoodLibraryOnly, type SavedFood } from '../../db/foodHistory';
 import { getFoodEmoji } from '../../utils/foodEmoji';
 import type { FoodEntry } from '../../types';
 import { type ServingUnit, SERVING_UNITS, servingToGrams, convertServingUnit, normaliseServingUnit } from '../../utils/units';
 
 // Session-level USDA result cache — cleared on page reload, persists across modal opens
 const usdaCache = new Map<string, Awaited<ReturnType<typeof searchFoodsWithFallback>>>();
+// Barcodes whose old 100 g library item was already re-checked for a label serving this session
+const servingRechecked = new Set<string>();
 
 type MealType = FoodEntry['mealType'];
 type SearchTab = 'search' | 'barcode';
 
-interface ParsedFood {
-  fdcId: string;
-  name: string;
-  brand?: string;
-  caloriesPer100g: number;
-  proteinPer100g: number;
-  carbsPer100g: number;
-  fatPer100g: number;
-  fiberPer100g: number;
-  source?: 'usda' | 'off';
+type ParsedFood = FoodWithSource;
+
+interface Macros {
+  calories: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+  fiber?: number;
+}
+
+function scaleMacros(m: Macros, factor: number): Macros {
+  return {
+    calories: Math.round(m.calories * factor),
+    protein: Math.round(m.protein * factor * 10) / 10,
+    carbs: Math.round(m.carbs * factor * 10) / 10,
+    fat: Math.round(m.fat * factor * 10) / 10,
+    fiber: m.fiber != null ? Math.round(m.fiber * factor * 10) / 10 : undefined,
+  };
+}
+
+/** A looked-up food at the manufacturer's label serving when the data has one, else per 100 g. */
+function atLabelServing(food: ParsedFood): Macros & { servingSize: number; servingUnit: string } {
+  const per100: Macros = {
+    calories: food.caloriesPer100g, protein: food.proteinPer100g,
+    carbs: food.carbsPer100g, fat: food.fatPer100g, fiber: food.fiberPer100g,
+  };
+  if (!food.servingGrams) return { ...per100, servingSize: 100, servingUnit: 'g' };
+  return { ...scaleMacros(per100, food.servingGrams / 100), servingSize: food.servingGrams, servingUnit: 'g' };
+}
+
+/** Scans saved before label servings were used sit at a blanket, untouched 100 g. */
+function isBlanket100gScan(food: SavedFood): boolean {
+  return food.source === 'usda' && food.servingSize === 100 && normaliseServingUnit(food.servingUnit) === 'g';
 }
 
 interface LocalResult {
@@ -198,25 +223,30 @@ export function FoodSearch({ onAdd, onClose, profileId, defaultTab, saveOnly = f
     return () => { if (usdaTimerRef.current) clearTimeout(usdaTimerRef.current); };
   }, [query]);
 
-  // Barcode lookup — checks local library first, then USDA
+  // Barcode lookup — checks local library first, then USDA / Open Food Facts
   async function handleBarcodeLookup(directCode?: string) {
     const code = directCode || barcodeQuery.trim();
     if (!code) return;
     if (directCode) setBarcodeQuery(directCode);
 
-    // Check local food library first
-    if (profileId) {
-      const local = lookupLocalBarcode(profileId, code);
-      if (local) {
-        setSelected({
-          name: local.name, brand: local.brand, calories: local.calories,
-          protein: local.protein, carbs: local.carbs, fat: local.fat, fiber: local.fiber,
-          servingSize: local.servingSize, servingUnit: local.servingUnit, source: local.source,
-        });
-        setServingSize(String(local.servingSize));
-        setServingsConsumed('1');
-        return;
-      }
+    const showLibraryFood = (food: SavedFood) => {
+      setSelected({
+        name: food.name, brand: food.brand, calories: food.calories,
+        protein: food.protein, carbs: food.carbs, fat: food.fat, fiber: food.fiber,
+        servingSize: food.servingSize, servingUnit: food.servingUnit, source: food.source,
+        fdcId: food.fdcId, emoji: food.emoji,
+      });
+      setServingSize(String(food.servingSize));
+      setServingUnitInput(normaliseServingUnit(food.servingUnit));
+      setServingsConsumed('1');
+    };
+
+    // Check local food library first. An item an older scan saved at a blanket 100 g
+    // is looked up once more (once per session) to find its label serving.
+    const local = profileId ? lookupLocalBarcode(profileId, code) : undefined;
+    if (local && (!isBlanket100gScan(local) || servingRechecked.has(code))) {
+      showLibraryFood(local);
+      return;
     }
 
     setBarcodeSearching(true);
@@ -224,23 +254,33 @@ export function FoodSearch({ onAdd, onClose, profileId, defaultTab, saveOnly = f
     setBarcodeResult(null);
     try {
       const result = await lookupBarcodeWithFallback(code);
+      if (local) {
+        servingRechecked.add(code);
+        // Move the library item to the label serving. Its own per-gram values, name and
+        // emoji stay; only the serving it's expressed in changes. Logged entries are untouched.
+        if (profileId && result?.servingGrams && result.servingGrams !== 100) {
+          const upgraded = {
+            ...scaleMacros(local, result.servingGrams / 100),
+            servingSize: result.servingGrams, servingUnit: 'g',
+          };
+          updateSavedFoodLibraryOnly(profileId, local.name, upgraded);
+          showLibraryFood({ ...local, ...upgraded });
+        } else {
+          showLibraryFood(local);
+        }
+        return;
+      }
       if (result) {
-        // Auto-select so the detail view shows immediately
-        setSelected({
-          name: result.name, brand: result.brand,
-          calories: result.caloriesPer100g, protein: result.proteinPer100g,
-          carbs: result.carbsPer100g, fat: result.fatPer100g, fiber: result.fiberPer100g,
-          servingSize: 100, servingUnit: 'g', source: 'usda', fdcId: result.fdcId,
-        });
-        setServingSize('100');
+        // Auto-select so the detail view shows immediately, at the label serving
+        const base = atLabelServing(result);
+        setSelected({ name: result.name, brand: result.brand, ...base, source: 'usda', fdcId: result.fdcId });
+        setServingSize(String(base.servingSize));
         setServingUnitInput('g');
         setServingsConsumed('1');
         // Save to food history with barcode
         if (profileId) {
           saveFoodToHistory(profileId, {
-            name: result.name, brand: result.brand, calories: result.caloriesPer100g,
-            protein: result.proteinPer100g, carbs: result.carbsPer100g, fat: result.fatPer100g,
-            fiber: result.fiberPer100g, servingSize: 100, servingUnit: 'g', source: 'usda',
+            name: result.name, brand: result.brand, ...base, source: 'usda',
             fdcId: result.fdcId, barcode: code,
           });
         }
@@ -248,7 +288,8 @@ export function FoodSearch({ onAdd, onClose, profileId, defaultTab, saveOnly = f
         setBarcodeError('No product found for this barcode.');
       }
     } catch {
-      setBarcodeError('Lookup failed.');
+      if (local) showLibraryFood(local);
+      else setBarcodeError('Lookup failed.');
     } finally {
       setBarcodeSearching(false);
     }
@@ -268,22 +309,16 @@ export function FoodSearch({ onAdd, onClose, profileId, defaultTab, saveOnly = f
   }
 
   function selectUsda(food: ParsedFood) {
-    setSelected({
-      name: food.name, brand: food.brand,
-      calories: food.caloriesPer100g, protein: food.proteinPer100g,
-      carbs: food.carbsPer100g, fat: food.fatPer100g, fiber: food.fiberPer100g,
-      servingSize: 100, servingUnit: 'g', source: 'usda', fdcId: food.fdcId,
-    });
-    setServingSize('100');
+    const base = atLabelServing(food);
+    setSelected({ name: food.name, brand: food.brand, ...base, source: 'usda', fdcId: food.fdcId });
+    setServingSize(String(base.servingSize));
     setServingUnitInput('g');
     setServingsConsumed('1');
     setMealType('snack');
     // Save to food history for future use
     if (profileId) {
       saveFoodToHistory(profileId, {
-        name: food.name, brand: food.brand, calories: food.caloriesPer100g,
-        protein: food.proteinPer100g, carbs: food.carbsPer100g, fat: food.fatPer100g,
-        fiber: food.fiberPer100g, servingSize: 100, servingUnit: 'g', source: 'usda', fdcId: food.fdcId,
+        name: food.name, brand: food.brand, ...base, source: 'usda', fdcId: food.fdcId,
       });
     }
   }

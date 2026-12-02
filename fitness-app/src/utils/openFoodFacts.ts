@@ -1,4 +1,4 @@
-import type { ParsedFood } from './usda';
+import { labelServingGrams, type ParsedFood } from './usda';
 
 export interface OFFFood extends ParsedFood {
   source: 'off';
@@ -29,6 +29,7 @@ function mapProduct(product: Record<string, unknown>, codeOverride?: string): OF
     carbsPer100g: r1(nutriments['carbohydrates_100g'] ?? 0),
     fatPer100g: r1(nutriments['fat_100g'] ?? 0),
     fiberPer100g: r1(nutriments['fiber_100g'] ?? 0),
+    servingGrams: labelServingGrams(product.serving_quantity, product.serving_quantity_unit),
     source: 'off',
   };
 }
@@ -39,7 +40,7 @@ export async function searchOFF(query: string): Promise<OFFFood[]> {
       `https://world.openfoodfacts.org/cgi/search.pl` +
       `?search_terms=${encodeURIComponent(query)}` +
       `&search_simple=1&action=process&json=1&page_size=10` +
-      `&fields=product_name,brands,nutriments,code`;
+      `&fields=product_name,brands,nutriments,code,serving_quantity,serving_quantity_unit`;
     const res = await fetch(url);
     if (!res.ok) return [];
     const data = (await res.json()) as { products?: Record<string, unknown>[] };
