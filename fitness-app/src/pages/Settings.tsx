@@ -35,7 +35,7 @@ import {
   FolderOpen,
 } from 'lucide-react';
 import type { Profile, BodyStats, FitnessGoal, ActivityLevel, Gender, MacroTargetHistoryEntry } from '../types';
-import { useGoogleAuth } from '../contexts/GoogleAuthContext';
+import { useGoogleAuth, type SyncBinItem } from '../contexts/GoogleAuthContext';
 import { useLocalBackup } from '../contexts/useLocalBackup';
 import { hasCoachScope, requestCoachAccess, requireAccessToken } from '../utils/googleAuth';
 import { nextReconnectAt } from '../utils/syncSchedule';
@@ -101,8 +101,10 @@ type Section = 'google' | 'coach' | 'theme' | 'api' | 'dashboard' | 'reports' | 
 const REST_OPTIONS = [0, 60, 90, 120];
 
 export function Settings({ profile, onUpdateProfile, onSetMacroTargetHistory, profiles, onLogout }: Props) {
-  const { user: googleUser, isSignedIn: googleSignedIn, signIn: googleSignIn, signOut: googleSignOut, deleteCloudDataAndSignOut, syncStatus, lastSynced, syncNow, listSnapshots, restoreSnapshot, isLoading: googleLoading, keyLoaded, keyLoadError, reconnectApiKey } = useGoogleAuth();
+  const { user: googleUser, isSignedIn: googleSignedIn, signIn: googleSignIn, signOut: googleSignOut, deleteCloudDataAndSignOut, syncStatus, lastSynced, syncNow, listSnapshots, restoreSnapshot, listSyncBin, restoreFromSyncBin, isLoading: googleLoading, keyLoaded, keyLoadError, reconnectApiKey } = useGoogleAuth();
   const [snapshots, setSnapshots] = useState<SyncSnapshot[] | null>(null);
+  const [binItems, setBinItems] = useState<SyncBinItem[] | null>(null);
+  const [binRestoring, setBinRestoring] = useState<string | null>(null);
   const [snapshotsLoading, setSnapshotsLoading] = useState(false);
   const [restoreTarget, setRestoreTarget] = useState<SyncSnapshot | null>(null);
   const localBackup = useLocalBackup();
@@ -927,6 +929,7 @@ export function Settings({ profile, onUpdateProfile, onSetMacroTargetHistory, pr
       }
       case 'pending': return 'Waiting to back up';
       case 'behind': return 'Newer changes on Drive';
+      case 'held': return 'Waiting for your answer above';
       default: return 'Idle';
     }
   };
@@ -964,7 +967,7 @@ export function Settings({ profile, onUpdateProfile, onSetMacroTargetHistory, pr
                       <X size={14} className="text-danger" />
                     ) : syncStatus === 'waiting' ? (
                       <Cloud size={14} className="text-accent-blue" />
-                    ) : syncStatus === 'pending' || syncStatus === 'behind' ? (
+                    ) : syncStatus === 'pending' || syncStatus === 'behind' || syncStatus === 'held' ? (
                       <CloudOff size={14} className="text-warning" />
                     ) : (
                       <Cloud size={14} className="text-text-muted" />
@@ -1047,6 +1050,61 @@ export function Settings({ profile, onUpdateProfile, onSetMacroTargetHistory, pr
                   message={`Adds back anything from ${restoreTarget ? formatDate(restoreTarget.date) : ''} that's missing on this device. Nothing you have now is changed or removed.`}
                   confirmText="Restore"
                 />
+
+                <div className="p-3 rounded-xl bg-surface-raised border border-border space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs text-text-secondary">Removed or replaced by sync</span>
+                    <button
+                      onClick={async () => {
+                        try {
+                          setBinItems(await listSyncBin());
+                        } catch {
+                          toast("Couldn't load the list", 'error');
+                        }
+                      }}
+                      className="text-[0.6875rem] text-accent-blue"
+                    >
+                      {binItems ? 'Refresh' : 'Show'}
+                    </button>
+                  </div>
+                  <p className="text-[0.6875rem] text-text-muted">
+                    What sync removed from this device, and the other version whenever the same thing was changed on two devices. Each is kept here for 30 days.
+                  </p>
+                  {binItems && (binItems.length === 0 ? (
+                    <p className="text-[0.6875rem] text-text-muted">Nothing here.</p>
+                  ) : (
+                    <ul className="space-y-1.5">
+                      {binItems.map((item) => (
+                        <li key={item.id} className="flex items-center justify-between gap-2 text-xs">
+                          <div className="min-w-0">
+                            <div className="truncate">{item.label}</div>
+                            <div className="text-[0.625rem] text-text-muted">
+                              {item.reason === 'removed' ? 'Removed' : 'Other version'} · {formatLastSynced(item.at)}
+                            </div>
+                          </div>
+                          <button
+                            onClick={async () => {
+                              setBinRestoring(item.id);
+                              try {
+                                await restoreFromSyncBin(item.id);
+                                setBinItems(await listSyncBin());
+                                toast('Restored', 'success');
+                              } catch {
+                                toast('Restore failed', 'error');
+                              } finally {
+                                setBinRestoring(null);
+                              }
+                            }}
+                            disabled={binRestoring !== null}
+                            className="text-[0.6875rem] text-accent-blue shrink-0 disabled:opacity-50"
+                          >
+                            {binRestoring === item.id ? 'Restoring...' : 'Restore'}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ))}
+                </div>
 
                 <button
                   onClick={googleSignOut}

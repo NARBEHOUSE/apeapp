@@ -1,4 +1,5 @@
 import { getDB } from '../db';
+import { collectionEntries, itemKey, parseItemKey, type Collection, type ItemKey, type RecordStore } from './syncMerge';
 
 const SYNC_FILE_NAME = 'ape-sync-data.json';
 
@@ -564,6 +565,37 @@ export async function gatherCoachData(profileId?: string): Promise<object> {
 // device, points at things that device may not have.
 const DEVICE_ONLY_KEYS = ['fitos-active-workout', 'fitos-active-workout-inputs', 'fitos-rest-timer'];
 
+const SENSITIVE_KEYS = ['fitos-usda-key', 'fitos-claude-key', 'fitos-claude-enabled'];
+
+// fitos-* keys that are never synced as settings: the profile list (synced on its
+// own), device-specific state, and API keys.
+const SKIP_SYNC = new Set([
+  'fitos-profiles',          // synced separately
+  'fitos-active-profile',    // device-specific
+  'fitos-google-user',       // device-specific auth cache
+  'fitos-last-synced',       // device-specific
+  'fitos-last-backup',       // device-specific (when this device last saved a backup file)
+  ...DEVICE_ONLY_KEYS,
+  ...SENSITIVE_KEYS,
+]);
+
+// Per-profile collections, stored as `<prefix><profileId>` and synced through
+// profileExtras rather than settings.
+const COLLECTION_PREFIXES: Record<Collection, string> = {
+  foodHistory: 'fitos-food-history-',
+  savedMeals: 'fitos-saved-meals-',
+  recipes: 'fitos-recipes-',
+  foodNotes: 'fitos-food-notes-',
+  mealPlans: 'fitos-meal-plans-',
+};
+
+/** Whether a localStorage key travels in a sync payload's settings. */
+export function isSyncedSettingKey(key: string): boolean {
+  return key.startsWith('fitos-')
+    && !SKIP_SYNC.has(key)
+    && !Object.values(COLLECTION_PREFIXES).some((prefix) => key.startsWith(prefix));
+}
+
 export async function gatherAllData(googleEmail?: string): Promise<object> {
   const allProfiles = JSON.parse(localStorage.getItem('fitos-profiles') || '[]') as { id: string; googleEmail?: string }[];
   const profiles = googleEmail
@@ -602,26 +634,13 @@ export async function gatherProfilesData(profiles: { id: string }[]): Promise<Re
   const steps = allSteps.filter((s: { profileId: string }) => profileIds.has(s.profileId));
   const waterEntries = allWater.filter((w: { profileId: string }) => profileIds.has(w.profileId));
 
-  // Sync all fitos-* localStorage keys except sensitive/device-specific ones
-  const SKIP_SYNC = new Set([
-    'fitos-profiles',          // synced separately
-    'fitos-active-profile',    // device-specific
-    'fitos-google-user',       // device-specific auth cache
-    'fitos-last-synced',       // device-specific
-    'fitos-last-backup',       // device-specific (when this device last saved a backup file)
-    ...DEVICE_ONLY_KEYS,
-    'fitos-usda-key',          // sensitive API key
-    'fitos-claude-key',        // sensitive API key
-    'fitos-claude-enabled',    // tied to sensitive key
-  ]);
+  // Sync all fitos-* localStorage keys except sensitive/device-specific ones.
   // Sorted because localStorage doesn't promise a key order, and an unchanged device
   // must serialize identically for GoogleAuthContext to tell it has nothing new.
   const settingKeys: string[] = [];
   for (let i = 0; i < localStorage.length; i++) {
     const key = localStorage.key(i);
-    if (key && key.startsWith('fitos-') && !SKIP_SYNC.has(key) && !key.startsWith('fitos-food-history-') && !key.startsWith('fitos-saved-meals-') && !key.startsWith('fitos-recipes-') && !key.startsWith('fitos-food-notes-') && !key.startsWith('fitos-meal-plans-')) {
-      settingKeys.push(key);
-    }
+    if (key && isSyncedSettingKey(key)) settingKeys.push(key);
   }
   const settings: Record<string, string | null> = {};
   for (const key of settingKeys.sort()) {
@@ -654,23 +673,16 @@ export async function gatherProfilesData(profiles: { id: string }[]): Promise<Re
   };
 }
 
-// How profiles combine depends on where the data came from:
-// - `account` (Drive sync for that Google account): Drive decides which of the
-//   account's profiles exist. One it lacks was deleted elsewhere or predates a
-//   fresh start, so it's dropped from the list (its entries stay in the
-//   database, just unlisted) unless named in `keepProfileIds`: added on this
-//   device and not uploaded yet. Likewise Drive's profiles named in
-//   `skipProfileIds` (deleted on this device, not uploaded yet) aren't re-added.
-//   Other accounts' and local-only profiles stay.
+// Reads a dated Drive snapshot or a backup file into this device. (Loading the
+// Drive sync file itself merges item by item instead: see applySyncItems and
+// utils/syncMerge.ts.)
 // - `fillMissingOnly` (a dated snapshot) brings back only what this device lacks
 //   (entries, profiles, settings), so it can't roll back later changes.
-// - neither (a backup file): its profiles join the ones here.
+// - without it (a backup file): its profiles join the ones here, and its
+//   entries, settings and collections are added or overwrite what's here.
 export async function restoreAllData(
   data: Record<string, unknown>,
-  options: {
-    fillMissingOnly?: boolean;
-    account?: { email: string; keepProfileIds?: string[]; skipProfileIds?: string[] };
-  } = {},
+  options: { fillMissingOnly?: boolean } = {},
 ): Promise<void> {
   const db = await getDB();
   const fillMissingOnly = options.fillMissingOnly ?? false;
@@ -680,28 +692,19 @@ export async function restoreAllData(
   };
 
   if (data.profiles && Array.isArray(data.profiles)) {
-    const existingProfiles = JSON.parse(localStorage.getItem('fitos-profiles') || '[]') as { id: string; googleEmail?: string }[];
+    const existingProfiles = JSON.parse(localStorage.getItem('fitos-profiles') || '[]') as { id: string }[];
     const driveProfiles = data.profiles as { id: string }[];
     const driveIds = new Set(driveProfiles.map((p) => p.id));
     let merged: { id: string }[];
     if (fillMissingOnly) {
       const existingIds = new Set(existingProfiles.map((p) => p.id));
       merged = [...existingProfiles, ...driveProfiles.filter((p) => !existingIds.has(p.id))];
-    } else if (options.account) {
-      const { email, keepProfileIds = [], skipProfileIds = [] } = options.account;
-      const keep = new Set(keepProfileIds);
-      const skip = new Set(skipProfileIds);
-      merged = [
-        ...existingProfiles.filter((p) => !driveIds.has(p.id) && (p.googleEmail !== email || keep.has(p.id))),
-        ...driveProfiles.filter((p) => !skip.has(p.id)),
-      ];
     } else {
       merged = [...existingProfiles.filter((p) => !driveIds.has(p.id)), ...driveProfiles];
     }
     localStorage.setItem('fitos-profiles', JSON.stringify(merged));
   }
 
-  const SENSITIVE_KEYS = ['fitos-usda-key', 'fitos-claude-key', 'fitos-claude-enabled'];
   if (data.settings && typeof data.settings === 'object') {
     const s = data.settings as Record<string, string | null>;
     for (const [key, val] of Object.entries(s)) {
@@ -730,5 +733,77 @@ export async function restoreAllData(
         await db.put(store, item);
       }
     }
+  }
+}
+
+// Writes the outcome of an item-by-item merge (utils/syncMerge.ts) to this
+// device: `puts` are written, `removals` removed. Profiles are added, replaced
+// or unlisted in the profile list (unlisting leaves their entries in the
+// database); collections are rewritten in their stored order with new entries
+// at the end; logged records are put or deleted one by one.
+export async function applySyncItems(puts: Map<ItemKey, unknown>, removals: Iterable<ItemKey>): Promise<void> {
+  const removed = new Set(removals);
+  const changed = [...new Set([...puts.keys(), ...removed])];
+  if (changed.length === 0) return;
+  const refs = changed.map((key) => ({ key, ref: parseItemKey(key) }));
+
+  const profileChanges = refs.filter(({ ref }) => ref.kind === 'prof');
+  if (profileChanges.length > 0) {
+    const list = JSON.parse(localStorage.getItem('fitos-profiles') || '[]') as { id: string }[];
+    const listed = new Set(list.map((p) => p.id));
+    const next = list
+      .filter((p) => !removed.has(itemKey('prof', '', '', p.id)))
+      .map((p) => {
+        const key = itemKey('prof', '', '', p.id);
+        return puts.has(key) ? puts.get(key) as { id: string } : p;
+      });
+    for (const { key, ref } of profileChanges) {
+      if (puts.has(key) && !listed.has(ref.id)) next.push(puts.get(key) as { id: string });
+    }
+    localStorage.setItem('fitos-profiles', JSON.stringify(next));
+  }
+
+  for (const { key, ref } of refs) {
+    if (ref.kind !== 'set' || !isSyncedSettingKey(ref.id)) continue;
+    if (removed.has(key)) localStorage.removeItem(ref.id);
+    else localStorage.setItem(ref.id, String(puts.get(key)));
+  }
+
+  const collections = new Map<string, { collection: Collection; profileId: string }>();
+  for (const { ref } of refs) {
+    if (ref.kind === 'col' && ref.scope in COLLECTION_PREFIXES) {
+      collections.set(`${ref.scope}\u001f${ref.profileId}`, { collection: ref.scope as Collection, profileId: ref.profileId });
+    }
+  }
+  for (const { collection, profileId } of collections.values()) {
+    const storageKey = `${COLLECTION_PREFIXES[collection]}${profileId}`;
+    // Unreadable text here can't be merged into; the merge already took the
+    // other device's entries for it.
+    const entries = collectionEntries(collection, localStorage.getItem(storageKey)) ?? [];
+    const out: [string, unknown][] = [];
+    const kept = new Set<string>();
+    for (const [id, value] of entries) {
+      const key = itemKey('col', collection, profileId, id);
+      kept.add(key);
+      if (removed.has(key)) continue;
+      out.push([id, puts.has(key) ? puts.get(key) : value]);
+    }
+    for (const { key, ref } of refs) {
+      if (ref.kind === 'col' && ref.scope === collection && ref.profileId === profileId && puts.has(key) && !kept.has(key)) {
+        out.push([ref.id, puts.get(key)]);
+      }
+    }
+    localStorage.setItem(
+      storageKey,
+      JSON.stringify(collection === 'foodNotes' ? Object.fromEntries(out) : out.map(([, value]) => value)),
+    );
+  }
+
+  const db = await getDB();
+  for (const { key, ref } of refs) {
+    if (ref.kind !== 'rec') continue;
+    const store = ref.scope as RecordStore;
+    if (removed.has(key)) await db.delete(store, ref.id);
+    else await db.put(store, puts.get(key) as never);
   }
 }

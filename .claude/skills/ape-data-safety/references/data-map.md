@@ -33,6 +33,7 @@ Most user records have `by-profile`, `by-date`, and compound profile/date or pro
 - Local backup, program, food, coach package, clear, and import flows: `fitness-app/src/utils/exportImport.ts`
 - Drive sync, restore, coach sharing, and photo upload: `fitness-app/src/utils/googleDrive.ts`
 - Google authentication state: `fitness-app/src/utils/googleAuth.ts` and `fitness-app/src/contexts/GoogleAuthContext.tsx`
+- Drive load merge (items, fingerprints, conflict rules): `fitness-app/src/utils/syncMerge.ts`; its device-only state and the sync bin, in the separate IndexedDB database `ape-sync`: `fitness-app/src/utils/syncState.ts`
 - AI key detection and storage: `fitness-app/src/utils/apiKeyManager.ts`
 - Provider requests: `fitness-app/src/utils/aiAdapter.ts`
 

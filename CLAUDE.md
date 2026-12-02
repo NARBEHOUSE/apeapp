@@ -54,7 +54,7 @@ The bottom-nav labels differ from the route names: Home `/dashboard`, Train `/wo
 The key prefix is meaningful:
 
 - `fitos-*` is user data and settings. Sync and backup sweep up every `fitos-*` key that is not on the `SKIP_SYNC` list in `utils/googleDrive.ts`, and `clearAllData` deletes them all.
-- `ape-*` is device-local bookkeeping (sync hash, Drive version, Worker session, backup hash). It is kept outside the `fitos-` prefix on purpose so it is never synced or backed up.
+- `ape-*` is device-local bookkeeping (sync hash, Drive version, Worker session, backup hash). It is kept outside the `fitos-` prefix on purpose so it is never synced or backed up. The same goes for the separate IndexedDB database `ape-sync` (`utils/syncState.ts`): the sync merge state and the sync bin.
 
 Pick the prefix deliberately when adding a key, and add device-only or sensitive `fitos-*` keys to the skip lists on both the gather and restore sides.
 
@@ -73,13 +73,14 @@ Write functions in `src/db/*` dispatch a `window` event named `ape-data-saved`. 
 
 `contexts/GoogleAuthContext.tsx` holds the policy and `utils/googleDrive.ts` holds the Drive calls and serializers.
 
-- Sync is whole-payload, not per-record. `gatherAllData` serializes the account's profiles, `hashPayload` fingerprints the result, and an unchanged payload is not uploaded. The file is `ape-sync-data.json` in Drive's `appDataFolder`.
+- Uploads are whole-payload. `gatherAllData` serializes the account's profiles, `hashPayload` fingerprints the result, and an unchanged payload is not uploaded. The file is `ape-sync-data.json` in Drive's `appDataFolder`. Each upload also carries `lineage`, the Drive versions it descends from.
 - Before uploading, a device compares Drive's `modifiedTime` with the version it last saw. If another device uploaded since, it loads that copy first: immediately at launch, or after the user taps the "behind" banner mid-session. Loading ends in `window.location.reload()`.
-- `restoreAllData` only adds or overwrites entries and never deletes them. How the profile list is reconciled depends on the source (account sync, dated snapshot, or backup file); the rules are in the comment above that function.
+- Loading merges item by item (`utils/syncMerge.ts`, written by `applySyncItems`) against the last copy this device and Drive agreed on. What only the other device changed is taken, including deletes; what only this device changed is kept; when both changed an item this device's version wins and the other goes to the 30-day sync bin (Settings → Google Account). Deletes travel only when Drive's `lineage` includes that agreed copy, and a large batch waits for the user (`held`, which also pauses uploads). Entries of an unlisted profile are never touched. `docs/plan/2026-12-02-sync-merge.md` has the rules and reasons.
+- `restoreAllData` (dated snapshots and backup files) only adds or overwrites entries and never deletes them; the rules are in the comment above that function.
 - A Google access token lasts an hour and can only be renewed from a popup during a user tap. That constraint is the reason for the `waiting` and `pending` statuses and the tap-to-reconnect code. Once the token lapses, changes wait on the device (`waiting`, no banner) until the last backup is 6 hours old (`utils/syncSchedule.ts`); then the status is `pending`, the banner shows, and the next tap reconnects. Sync Now and the banner reconnect at once. `docs/plan/2026-12-02-drive-reconnect-6h.md` has the reasons.
 - The first upload each day also files a dated snapshot. Thirty are kept, without photos.
 
-There are three serialized formats, each with a marker and a version: `_apeSync` (Drive), `_apeBackup` (backup files), and `_apeCoachShare` (coach mode). The first two share `gatherProfilesData` and are both read by `restoreAllData`. `importData` in `utils/exportImport.ts` also still reads version 1 backups.
+There are three serialized formats, each with a marker and a version: `_apeSync` (Drive), `_apeBackup` (backup files), and `_apeCoachShare` (coach mode). The first two share `gatherProfilesData`; backups are read by `restoreAllData`, and the Drive file by the merge (or `restoreAllData` for dated snapshots). `importData` in `utils/exportImport.ts` also still reads version 1 backups.
 
 ### Coach mode
 
