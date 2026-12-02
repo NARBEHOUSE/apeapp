@@ -17,6 +17,11 @@ _themecheck.css
 cloudflare (donotupload to github)/
 MF exports/
 
+# Claude Code: .claude/skills and shared settings are tracked; these are per-machine
+.claude/settings.local.json
+.claude/data/
+.claude/worktrees/
+
 # Editor / OS
 .vscode/*
 !.vscode/extensions.json
