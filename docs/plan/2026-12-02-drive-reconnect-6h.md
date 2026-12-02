@@ -2,7 +2,7 @@
 
 - **Status:** In progress
 - **Started:** 2026-12-02
-- **Pull requests:** none yet
+- **Pull requests:** #7
 
 ## Purpose
 
