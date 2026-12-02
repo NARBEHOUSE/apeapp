@@ -117,3 +117,11 @@ The rules that matter most:
 - Test with at least two profiles; profile-owned records are always filtered by `profileId`.
 - `MF exports/` (gitignored) contains real personal exports. Never read it into fixtures or reproduce its contents.
 - Stop and ask before a destructive migration, a lossy conflict policy, a change to the privacy model, or a compatibility break.
+
+## Exec plans
+
+A large change gets a written plan in `docs/plan/`, kept current while the work happens and shipped in the same pull request. `docs/plan/README.md` has the rules and `docs/plan/TEMPLATE.md` the skeleton.
+
+- Write one when a change spans more than one session or pull request, changes stored data or a serialized format, or restructures how something works. A fix that fits in one commit does not need one.
+- Before changing an area, look in `docs/plan/` for a plan that covers it. Past plans hold the reasons and the options that were ruled out.
+- Update Progress, Surprises and discoveries, and the Decision log as you work, in the same commits as the code.
