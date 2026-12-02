@@ -1,6 +1,6 @@
 # Reconnect to Google Drive at most every 6 hours
 
-- **Status:** In progress
+- **Status:** Shipped
 - **Started:** 2026-12-02
 - **Pull requests:** #7
 
@@ -62,7 +62,7 @@ On a phone: sign in, log something, and wait over an hour with the app closed. R
 - [x] (2026-12-02) `utils/syncSchedule.ts`, `waiting` status, gated reconnects, visibility re-check
 - [x] (2026-12-02) Settings label and explanation, `CLAUDE.md`
 - [x] (2026-12-02) Build, lint, headless checks (21 pass; the old code fails the 2-hour case)
-- [ ] Maintainer decision on the two-device question below, then merge
+- [x] (2026-12-02) Maintainer decision on the two-device question below (fix it separately), merged as #7
 - [ ] Check on the maintainer's phone after release
 
 ## Surprises and discoveries
@@ -82,8 +82,11 @@ On a phone: sign in, log something, and wait over an hour with the app closed. R
   **Why:** it already exists, is device-only, and is what Settings shows as "Last".
   **Ruled out:** a new timestamp key, which would need its own lifecycle decisions for no visible difference.
   **Date, who:** 2026-12-02, Claude.
-- **Open question for the maintainer:** with two devices used the same day, food-library, saved-meal, recipe and settings edits on the device that loads second can be overwritten (logged entries are safe). Ship as is, or first make the load merge those collections?
+- **Decision:** ship the 6-hour wait as is and fix the two-device loss separately.
+  **Why:** the loss predates this change, and the fix (an item-by-item merge) is a larger change of its own.
+  **Follow-up:** `docs/plan/2026-12-02-sync-merge.md`.
+  **Date, who:** 2026-12-02, maintainer.
 
 ## Outcome
 
-Not finished yet.
+Shipped in #7 on 2026-12-02. Google's window now appears at most about once every 6 hours of use instead of on most saves, and Sync Now and the banner still back up at once. The phone check after release is still open. The two-device overwrite described under Data safety was not changed here; `docs/plan/2026-12-02-sync-merge.md` replaces the load with an item-by-item merge.

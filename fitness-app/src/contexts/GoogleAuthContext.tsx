@@ -19,6 +19,8 @@ import {
   downloadSyncData,
   gatherAllData,
   restoreAllData,
+  applySyncItems,
+  isSyncedSettingKey,
   deleteAllAppData,
   listSyncSnapshots,
   saveSyncSnapshot,
@@ -28,14 +30,46 @@ import { loadApiKey, clearKeyFromMemory, revokeSession } from '../utils/apiKeyMa
 import { today } from '../utils/dateHelpers';
 import { hashPayload } from '../utils/payloadHash';
 import { backupOverdue } from '../utils/syncSchedule';
+import {
+  chooseBase,
+  describeItem,
+  fingerprint,
+  itemizePayload,
+  mergeSync,
+  parseItemKey,
+  printsOf,
+  removalsNeedConfirming,
+  summarizeItems,
+  type Prints,
+} from '../utils/syncMerge';
+import {
+  LINEAGE_KEPT,
+  addToBin,
+  clearSyncState,
+  getBinEntry,
+  getHeldRemovals,
+  listBin,
+  loadSyncState,
+  removeFromBin,
+  saveSyncState,
+  setHeldRemovals,
+} from '../utils/syncState';
 
 // 'waiting': this device has changes Drive doesn't, Google's hourly token has
 // lapsed, and the last backup is recent enough that they wait (utils/syncSchedule.ts)
 // instead of flashing Google's popup now. 'pending': the same, but the backup is
 // overdue, so the next tap reconnects (see the tap-to-reconnect effects below).
 // 'behind': another device uploaded since this one last synced, so this one must
-// load that first.
-type SyncStatus = 'idle' | 'syncing' | 'synced' | 'waiting' | 'pending' | 'behind' | 'error';
+// load that first. 'held': another device removed many items, and uploads wait
+// until the user says whether to remove them here too.
+type SyncStatus = 'idle' | 'syncing' | 'synced' | 'waiting' | 'pending' | 'behind' | 'held' | 'error';
+
+export interface SyncBinItem {
+  id: string;
+  at: string;
+  reason: 'removed' | 'replaced';
+  label: string;
+}
 
 // Changes this device holds that are waiting on a lapsed Google token.
 function waitingStatus(): SyncStatus {
@@ -91,6 +125,24 @@ function deletedHereProfileIds(): string[] {
   return (JSON.parse(raw) as string[]).filter((id) => !listed.has(id));
 }
 
+function itemizeForSync(payload: object) {
+  return itemizePayload(payload as Record<string, unknown>, isSyncedSettingKey);
+}
+
+// After a load, whether this device now holds exactly what Drive holds. If so,
+// remember the hash so the next check doesn't upload the same thing back (which
+// would make the other device load again); if not, forget it so the next check
+// uploads what only this device has, even if that matches an earlier upload.
+async function noteDriveMatch(email: string, drivePrints: Prints): Promise<void> {
+  const data = await gatherAllData(email);
+  const here = printsOf(itemizeForSync(data));
+  const keys = Object.keys(here);
+  const same = keys.length === Object.keys(drivePrints).length && keys.every((k) => here[k] === drivePrints[k]);
+  const hash = same ? await hashPayload(data, 'syncedAt') : null;
+  if (hash) localStorage.setItem(SYNC_HASH_KEY, hash);
+  else localStorage.removeItem(SYNC_HASH_KEY);
+}
+
 interface GoogleAuthContextType {
   user: GoogleUser | null;
   isSignedIn: boolean;
@@ -106,6 +158,11 @@ interface GoogleAuthContextType {
   syncNow: () => Promise<void>;
   listSnapshots: () => Promise<SyncSnapshot[]>;
   restoreSnapshot: (snapshotId: string) => Promise<void>;
+  /** Removals from another device waiting for the user, e.g. "30 food entries". */
+  heldRemovals: { count: number; summary: string } | null;
+  resolveHeldRemovals: (remove: boolean) => Promise<void>;
+  listSyncBin: () => Promise<SyncBinItem[]>;
+  restoreFromSyncBin: (id: string) => Promise<void>;
 }
 
 const GoogleAuthContext = createContext<GoogleAuthContextType>({
@@ -123,6 +180,10 @@ const GoogleAuthContext = createContext<GoogleAuthContextType>({
   syncNow: async () => {},
   listSnapshots: async () => [],
   restoreSnapshot: async () => {},
+  heldRemovals: null,
+  resolveHeldRemovals: async () => {},
+  listSyncBin: async () => [],
+  restoreFromSyncBin: async () => {},
 });
 
 export function useGoogleAuth() {
@@ -143,6 +204,20 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
   const autoReconnectTriedRef = useRef(false);
   const reconnectingRef = useRef(false);
   const deletingRef = useRef(false);
+  const [heldRemovals, setHeldSummary] = useState<{ count: number; summary: string } | null>(null);
+
+  // Removals held by a load (which then reloads the page) show from launch.
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    getHeldRemovals(user.email)
+      .then((held) => {
+        if (cancelled) return;
+        setHeldSummary(held ? { count: held.items.length, summary: summarizeItems(held.items.map((i) => i.key)) } : null);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [user]);
 
   // Load the user's API key from the Worker whenever the signed-in user changes.
   // On sign-out (user === null) the in-memory key is wiped immediately.
@@ -192,10 +267,14 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
     autoReconnectTriedRef.current = false;
   }, []);
 
-  // Loads Drive's copy into this device, then reloads so every screen shows it.
-  // Drive decides which of this account's profiles exist, except for changes made
-  // here and not uploaded yet (profiles added or deleted on this device); entries
-  // are only ever added, never removed.
+  // Merges Drive's copy into this device item by item (utils/syncMerge.ts), then
+  // reloads so every screen shows it; the next check uploads the result.
+  // Changes made only here are kept, changes made only on the other device are
+  // taken, and where both changed an item this device's version is kept and the
+  // other goes to the sync bin. Removals travel only when Drive's copy descends
+  // from the one this device last agreed with, and a large batch waits for the
+  // user (held). With nothing agreed yet (first sign-in, or the first load after
+  // updating APE) nothing is removed except profiles Drive lacks, as before.
   const loadFromDrive = useCallback(async (
     token: string,
     remote: { id: string; modifiedTime: string },
@@ -203,10 +282,52 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
   ): Promise<boolean> => {
     const data = JSON.parse(await downloadSyncData(token, remote.id));
     if (!data._apeSync) return false;
-    await restoreAllData(data, {
-      account: { email, keepProfileIds: unsyncedProfileIds(email), skipProfileIds: deletedHereProfileIds() },
+    const lineage = Array.isArray(data.lineage)
+      ? (data.lineage as unknown[]).filter((v): v is string => typeof v === 'string')
+      : null;
+    const [state, localData] = await Promise.all([loadSyncState(email), gatherAllData(email)]);
+    const local = itemizeForSync(localData);
+    const drive = itemizeForSync(data);
+    const { base, allowRemovals } = chooseBase(state.confirmed, state.pending, lineage);
+    const merged = mergeSync({
+      local,
+      remote: drive,
+      base,
+      allowRemovals,
+      firstLoadProfiles: base
+        ? undefined
+        : { keep: new Set(unsyncedProfileIds(email)), skip: new Set(deletedHereProfileIds()) },
+    });
+
+    const removalKeys = [...merged.removals.keys()];
+    const hold = base !== null && removalKeys.length > 0 && removalsNeedConfirming(removalKeys, local);
+    await applySyncItems(merged.puts, hold ? [] : removalKeys);
+    await addToBin(email, [
+      ...merged.replaced.map((r) => ({ ...r, reason: 'replaced' as const })),
+      ...(hold ? [] : [...merged.removals].map(([key, value]) => ({ key, value, reason: 'removed' as const }))),
+    ]);
+    if (hold) {
+      const previous = await getHeldRemovals(email);
+      await setHeldRemovals({
+        account: email,
+        at: new Date().toISOString(),
+        items: [
+          ...(previous?.items ?? []).filter((i) => !merged.removals.has(i.key)),
+          ...[...merged.removals].map(([key, value]) => ({ key, value })),
+        ],
+      });
+    }
+    // Saved after the writes above: if the page closes in between, the next load
+    // compares against the old copy again, which repeats this merge harmlessly.
+    const drivePrints = printsOf(drive);
+    await saveSyncState({
+      account: email,
+      confirmed: { version: remote.modifiedTime, prints: drivePrints },
+      pending: null,
+      seen: { version: remote.modifiedTime, lineage: lineage ?? [] },
     });
     rememberDriveState(remote.modifiedTime, data.profiles);
+    await noteDriveMatch(email, drivePrints);
     markSynced();
     window.location.reload();
     return true;
@@ -219,6 +340,12 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
     if (!user || pushingRef.current || deletingRef.current) return;
     pushingRef.current = true;
     try {
+      // Uploading now would put back what the other device removed, before the
+      // user has said whether to remove it here too.
+      if (await getHeldRemovals(user.email)) {
+        setSyncStatus('held');
+        return;
+      }
       const data = await gatherAllData(user.email) as { profiles: { id: string }[] };
       const hash = await hashPayload(data, 'syncedAt');
       const unchanged = !force && hash !== null && hash === localStorage.getItem(SYNC_HASH_KEY);
@@ -259,9 +386,28 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      const uploaded = await uploadSyncData(token, JSON.stringify(data), remote?.id);
+      // The upload lists the Drive versions it descends from, newest first, so a
+      // device loading it knows whether it already includes what that device
+      // last agreed on (see chooseBase in utils/syncMerge.ts). Not part of the
+      // hash: it says where the data came from, not what it is.
+      const state = await loadSyncState(user.email);
+      if (state.pending && remote?.modifiedTime === state.pending.version) {
+        // Nobody uploaded over this device's last upload, so it's agreed.
+        state.confirmed = state.pending;
+        state.pending = null;
+      }
+      const lineage = remote
+        ? [remote.modifiedTime, ...(state.seen?.version === remote.modifiedTime ? state.seen.lineage : [])].slice(0, LINEAGE_KEPT)
+        : [];
+      const uploaded = await uploadSyncData(token, JSON.stringify({ ...data, lineage }), remote?.id);
       if (hash) localStorage.setItem(SYNC_HASH_KEY, hash);
-      rememberDriveState(uploaded.modifiedTime ?? (await findSyncFile(token))?.modifiedTime, data.profiles);
+      const version = uploaded.modifiedTime ?? (await findSyncFile(token))?.modifiedTime;
+      rememberDriveState(version, data.profiles);
+      if (version) {
+        state.pending = { version, prints: printsOf(itemizeForSync(data)) };
+        state.seen = { version, lineage };
+      }
+      await saveSyncState(state);
       markSynced();
 
       const date = today();
@@ -328,6 +474,10 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
     for (const key of [SYNC_HASH_KEY, SNAPSHOT_DATE_KEY, DRIVE_VERSION_KEY, KNOWN_PROFILES_KEY]) {
       localStorage.removeItem(key);
     }
+    // The next sign-in starts over from Drive's copy, so the merge state goes
+    // too (the sync bin stays until it expires or all data is cleared).
+    clearSyncState().catch((err) => console.error('Clearing sync state failed:', err));
+    setHeldSummary(null);
     autoReconnectTriedRef.current = false;
     setUser(null);
     setSyncStatus('idle');
@@ -468,6 +618,60 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
     window.location.reload();
   }, []);
 
+  // The user's answer to removals held from another device. Removing applies
+  // them (into the sync bin) and reloads; keeping leaves them here, and the
+  // upload that follows puts them back in Drive.
+  const resolveHeldRemovals = useCallback(async (remove: boolean) => {
+    if (!user) return;
+    const held = await getHeldRemovals(user.email);
+    if (held && remove) {
+      await applySyncItems(new Map(), held.items.map((i) => i.key));
+      await addToBin(user.email, held.items.map((i) => ({ ...i, reason: 'removed' as const })));
+    }
+    await setHeldRemovals(null);
+    setHeldSummary(null);
+    if (held && remove) {
+      const state = await loadSyncState(user.email);
+      if (state.confirmed) await noteDriveMatch(user.email, state.confirmed.prints);
+      window.location.reload();
+      return;
+    }
+    localStorage.removeItem(SYNC_HASH_KEY);
+    setSyncStatus('idle');
+    pushToCloud();
+  }, [user, pushToCloud]);
+
+  const listSyncBin = useCallback(async (): Promise<SyncBinItem[]> => {
+    if (!user) return [];
+    return (await listBin(user.email)).map((e) => ({
+      id: e.id,
+      at: e.at,
+      reason: e.reason,
+      label: describeItem(e.key, e.value),
+    }));
+  }, [user]);
+
+  // Puts a binned version back on this device. What it replaces goes into the
+  // bin in turn, so a restore can be undone the same way.
+  const restoreFromSyncBin = useCallback(async (id: string) => {
+    if (!user) return;
+    const entry = await getBinEntry(id);
+    if (!entry || entry.account !== user.email) return;
+    const current = itemizeForSync(await gatherAllData(user.email)).items.get(entry.key);
+    await applySyncItems(new Map([[entry.key, entry.value]]), []);
+    if (current !== undefined && fingerprint(current) !== fingerprint(entry.value)) {
+      await addToBin(user.email, [{ key: entry.key, value: current, reason: 'replaced' }]);
+    }
+    await removeFromBin(id);
+    // Profiles and settings are read once at startup, so reload to show them.
+    const { kind } = parseItemKey(entry.key);
+    if (kind === 'prof' || kind === 'set') {
+      window.location.reload();
+      return;
+    }
+    window.dispatchEvent(new Event('ape-data-saved'));
+  }, [user]);
+
   // Leaving the app uploads what an open token allows. Coming back re-checks the
   // status at once, since a wait may have turned overdue in the background.
   useEffect(() => {
@@ -496,6 +700,10 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
         syncNow: manualSync,
         listSnapshots,
         restoreSnapshot,
+        heldRemovals: user ? heldRemovals : null,
+        resolveHeldRemovals,
+        listSyncBin,
+        restoreFromSyncBin,
       }}
     >
       {children}

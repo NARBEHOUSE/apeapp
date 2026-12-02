@@ -6,6 +6,7 @@ import { type WindowWithSavePicker, isPickerAbort } from './fileSystemAccess';
 import { clearCachedPhotoAnalysis } from './photoAnalysis';
 import { gatherProfilesData, restoreAllData } from './googleDrive';
 import { forgetBackupFolder } from './localBackup';
+import { deleteSyncDatabase } from './syncState';
 import type { Program, FoodEntry, Profile } from '../types';
 
 export async function exportProgram(programId: string): Promise<string> {
@@ -411,6 +412,8 @@ export async function clearAllData(): Promise<void> {
   // user's own and stay put.
   await forgetBackupFolder();
   localStorage.removeItem('ape-local-backup-hash');
+  // The sync merge state and sync bin (copies of removed or replaced entries).
+  await deleteSyncDatabase();
 }
 
 export async function exportCoachUpdate(
