@@ -1,0 +1,35 @@
+# Line endings and binary files.
+#
+# Without this file, line endings depend on each person's own Git settings
+# (core.autocrlf), so the same file can have different bytes on Windows and
+# on Linux or macOS.
+#
+# When several lines match one path, the last one wins. That is why the
+# catch-all rule comes first and the exceptions follow it.
+
+# Every file: Git works out whether it is text. Text is stored with LF in the
+# repository and checked out with LF on every machine.
+* text=auto eol=lf
+
+# Windows batch files need CRLF line endings to run reliably.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Images, fonts and archives are binary. Git never changes their bytes and
+# never tries to compare or merge them as text. Listing them means Git does
+# not have to guess. A binary type that is not listed is still recognised from
+# its content by the catch-all rule.
+# SVG is not listed here: it is text, so the catch-all rule covers it.
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.webp  binary
+*.avif  binary
+*.ico   binary
+*.pdf   binary
+*.woff  binary
+*.woff2 binary
+*.ttf   binary
+*.otf   binary
+*.zip   binary
