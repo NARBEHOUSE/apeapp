@@ -7,6 +7,7 @@ import { clearCachedPhotoAnalysis } from './photoAnalysis';
 import { gatherProfilesData, restoreAllData } from './googleDrive';
 import { forgetBackupFolder } from './localBackup';
 import { deleteSyncDatabase } from './syncState';
+import { deleteKeyDatabase } from './apiKeyManager';
 import type { Program, FoodEntry, Profile } from '../types';
 
 export async function exportProgram(programId: string): Promise<string> {
@@ -414,6 +415,8 @@ export async function clearAllData(): Promise<void> {
   localStorage.removeItem('ape-local-backup-hash');
   // The sync merge state and sync bin (copies of removed or replaced entries).
   await deleteSyncDatabase();
+  // The AI API key, locked on this device.
+  await deleteKeyDatabase();
 }
 
 export async function exportCoachUpdate(
