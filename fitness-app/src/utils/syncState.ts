@@ -13,7 +13,7 @@
 // - bin: what sync removed here, or the losing version of a conflict, for 30 days.
 
 import { openDB, deleteDB, type DBSchema, type IDBPDatabase } from 'idb';
-import type { ItemKey, SyncBase } from './syncMerge';
+import type { ItemKey, Prints, SyncBase } from './syncMerge';
 
 const DB_NAME = 'ape-sync';
 const BIN_DAYS = 30;
@@ -26,6 +26,20 @@ export interface SyncState {
   confirmed: SyncBase | null;
   pending: SyncBase | null;
   seen: { version: string; lineage: string[] } | null;
+  /**
+   * This device's latest upload, written down before it is sent: the SHA-256 of
+   * the exact file content, plus what a successful reply would have recorded.
+   * If the reply never arrives (the app was closed mid-upload), the next check
+   * spots the file by its checksum as this device's own and records it then,
+   * instead of taking it for another device's upload. Missing in older state.
+   */
+  ownUpload?: {
+    sha256: string;
+    hash: string | null;
+    prints: Prints;
+    lineage: string[];
+    profileIds: string[];
+  } | null;
 }
 
 export interface HeldRemovals {
