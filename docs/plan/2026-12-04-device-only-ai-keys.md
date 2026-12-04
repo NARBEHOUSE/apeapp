@@ -2,7 +2,7 @@
 
 - **Status:** In progress
 - **Started:** 2026-12-04
-- **Pull requests:** this branch, `fix/ai-key-device-only`
+- **Pull requests:** #15
 
 ## Purpose
 
