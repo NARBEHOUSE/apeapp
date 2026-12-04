@@ -37,8 +37,10 @@ jobs:
 
       - name: Inject landing page
         working-directory: ${{ github.workspace }}
+        # The build already wrote the app as app.html (see vite.config.ts), so
+        # the service worker can open it offline. Stop if it is missing.
         run: |
-          cp fitness-app/dist/index.html fitness-app/dist/app.html
+          test -f fitness-app/dist/app.html
           cp landing.html fitness-app/dist/index.html
           mkdir -p fitness-app/dist/images
           cp -r images/. fitness-app/dist/images/
