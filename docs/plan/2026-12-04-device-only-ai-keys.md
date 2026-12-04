@@ -1,6 +1,6 @@
 # AI keys stay on the device
 
-- **Status:** In progress
+- **Status:** Shipped
 - **Started:** 2026-12-04
 - **Pull requests:** #15, #16
 
@@ -62,7 +62,7 @@ Left out: changing the Worker itself, wiping the keys still stored in its KV sto
 - [x] (2026-12-04) Maintainer reviewed and merged #15; it is live.
 - [x] (2026-12-04) Cleanup step 1: the only key on the server was the maintainer's, and it moved to their phone. The KV store now holds no `key:` entries.
 - [x] (2026-12-04) Cleanup step 2, in #16: the move, the Worker session code and the Reconnect message are removed. On load, devices delete the leftover session pass (`ape-worker-session`) and `server:` markers. A plain-text key from a very old version is still locked into `ape-keys`, without the network.
-- [ ] Cleanup step 3: delete the `ape-app-apikeys` Worker and its KV namespace once step 2 is live.
+- [x] (2026-12-04) Cleanup step 3: once #16 was live, the `ape-app-apikeys` Worker and its KV namespace were deleted, with the maintainer's OK. The KV held only one sign-out counter, and no other Worker used it.
 
 ## Surprises and discoveries
 
@@ -104,7 +104,7 @@ Left out: changing the Worker itself, wiping the keys still stored in its KV sto
 
 ## Outcome
 
-#15 shipped on 2026-12-04, and the only stored key moved the same day. Steps 1 and 2 below are done; step 3 waits until step 2 is live. Cleanup, in this order:
+#15 shipped on 2026-12-04, and the only stored key moved the same day. The cleanup below was finished the same day, in this order:
 
 1. Wait until the people who had a key on the server have opened the updated app signed in; each move deletes that person's server copy. The KV store's entry list shows who is left (`key:<email>` entries are keys; `epoch:<email>` entries are only sign-out counters).
 2. Remove the move code from `fitness-app/src/utils/apiKeyManager.ts` (the Worker session code, `moveFromServer`, `clearServerCopy` and the `server:` markers) and the Reconnect message in `Settings.tsx`, in a pull request of its own. Anyone whose key was still on the server pastes it again.
