@@ -20,12 +20,16 @@ npm run dev        # Vite dev server
 npm run build      # tsc -b && vite build (the build is the type check)
 npm run lint       # eslint .
 npx eslint src/path/to/File.tsx   # lint only the files you touched
+npm test           # run the tests once (vitest run)
+npm run test:watch # rerun the tests on every save
+npx vitest run src/utils/units.test.ts   # run one test file
 npm run preview    # serve the production build
 ```
 
-- There is no test framework and there are no test files. Verification is lint, build, and exercising the change in a browser. Do not report tests as passing.
+- Tests use Vitest. A test file sits next to the code it tests as `<name>.test.ts`, and imports `describe`, `it` and `expect` from `vitest` explicitly. Tests run in Node with no DOM, `localStorage` or IndexedDB, so they cover plain logic in `src/utils/`; stub a browser global with `vi.stubGlobal` when a function reads one. So far only a few helpers there are covered. Verify everything else with lint, build, and exercising the change in a browser.
+- The suite always runs in `America/Los_Angeles`, set in `fitness-app/vitest.config.ts`. A date bug that uses the UTC day instead of the local day can only fail a test in a zone that is not UTC, and the pull request checks run in UTC. Write expected dates for that zone, and freeze the clock with `vi.useFakeTimers()` and `vi.setSystemTime()`.
 - `npm run lint` passes only because the errors that already existed are recorded in `fitness-app/eslint-suppressions.json` (all React-hooks v7 rules such as `set-state-in-effect`, `static-components`, and `purity`, plus `react-refresh`). A new error fails. When you fix a recorded error, run `npx eslint . --prune-suppressions` and commit the smaller file, or lint fails with "suppressions left that do not occur anymore". Never use `--suppress-all` or `--suppress-rule` to hide a new error.
-- Every pull request into `main` runs `.github/workflows/ci.yml`: the build and the lint above, as two separate checks.
+- Every pull request into `main` runs `.github/workflows/ci.yml`: the build, the lint and the tests above, as three separate checks.
 - Offline and install behavior only exists in the production build, so check PWA changes with `npm run build && npm run preview`, not the dev server.
 
 ## Deployment

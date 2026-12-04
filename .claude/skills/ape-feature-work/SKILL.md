@@ -34,11 +34,11 @@ Make a focused, understandable change while preserving APE's local-first, privac
 ## 4. Verify proportionally
 
 1. Run `npm ci` first only when dependencies are absent or the lockfile changed.
-2. Run `npm run lint` and `npm run build` from `fitness-app/`.
+2. Run `npm run lint`, `npm test` and `npm run build` from `fitness-app/`. When you change logic in `src/utils/`, add or update a `<name>.test.ts` beside it; tests run in Node, so they do not replace checking UI in a browser.
 3. Exercise the changed path at mobile and desktop widths when a browser is available. Test the normal path plus the most relevant empty, invalid, offline, or failure state.
 4. For an installable or offline behavior change, also verify the production build rather than relying only on the Vite dev server.
 5. Review `git diff --check` and the final diff for accidental generated files, secrets, broad rewrites, and unrelated changes.
-6. Do not claim tests that do not exist or checks that were not run. Explain any skipped check and the exact remaining manual verification.
+6. Do not claim tests that do not cover the change, or checks that were not run. Explain any skipped check and the exact remaining manual verification.
 
 ## 5. Hand off clearly
 
