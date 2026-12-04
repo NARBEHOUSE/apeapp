@@ -30,13 +30,15 @@ npm run preview    # serve the production build
 - The suite always runs in `America/Los_Angeles`, set in `fitness-app/vitest.config.ts`. A date bug that uses the UTC day instead of the local day can only fail a test in a zone that is not UTC, and the pull request checks run in UTC. Write expected dates for that zone, and freeze the clock with `vi.useFakeTimers()` and `vi.setSystemTime()`.
 - `npm run lint` passes only because the errors that already existed are recorded in `fitness-app/eslint-suppressions.json` (all React-hooks v7 rules such as `set-state-in-effect`, `static-components`, and `purity`, plus `react-refresh`). A new error fails. When you fix a recorded error, run `npx eslint . --prune-suppressions` and commit the smaller file, or lint fails with "suppressions left that do not occur anymore". Never use `--suppress-all` or `--suppress-rule` to hide a new error.
 - Every pull request into `main` runs `.github/workflows/ci.yml`: the build, the lint and the tests above, as three separate checks.
-- Offline and install behavior only exists in the production build, so check PWA changes with `npm run build && npm run preview`, not the dev server.
+- Offline and install behavior only exists in the production build, so check PWA changes with `npm run build && npm run preview`, not the dev server. Test offline at `/app.html`: the service worker does not save `index.html` (see Deployment).
 
 ## Deployment
 
 Every push to `main` is a production release: `.github/workflows/deploy.yml` builds and publishes to GitHub Pages at apenth.com.
 
-The workflow rearranges the build output. The built app's `index.html` is renamed to `app.html`, and the root `landing.html` becomes the site's `index.html`. So the app is served at `/` in development and at `/app.html` in production. The PWA `start_url` and the Workbox `navigateFallback` in `vite.config.ts` both point at `app.html`, and the app uses `HashRouter` so its routes work at either path.
+The build writes the app page twice, as `index.html` and `app.html` (the `appHtml` plugin in `vite.config.ts`). The workflow then replaces `index.html` with the root `landing.html`. So the app is served at `/` in development and at `/app.html` in production, and the app uses `HashRouter` so its routes work at either path.
+
+The service worker saves `app.html` for offline use and leaves `index.html` out, because on the live site that file is the landing page; saved under the app's revision, an old landing page would keep being served. The PWA `start_url` and the Workbox `navigateFallback` both point at `app.html`, and the fallback only applies to `/app.html`, so the landing page always loads from the network. `app.html` has to exist before the service worker is generated, which is why the build makes it and the workflow only checks for it; a copy made after the build is never saved for offline use.
 
 ## Architecture
 

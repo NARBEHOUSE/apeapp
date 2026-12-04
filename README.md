@@ -49,7 +49,7 @@ npm run dev
 - Every pull request into `main` runs the checks in [`ci.yml`](.github/workflows/ci.yml).
 - Every push to `main` is a production release. [`deploy.yml`](.github/workflows/deploy.yml) builds the app and publishes it to GitHub Pages at apenth.com.
 
-The deploy rearranges the build output. The built app's `index.html` is renamed to `app.html`, and `landing.html` becomes the site's `index.html`. That is why the app is at `/` in development and at `/app.html` in production. The app uses hash routes, so its routes work at either path.
+The build writes the app as both `index.html` and `app.html`, and the deploy then replaces `index.html` with `landing.html`. That is why the app is at `/` in development and at `/app.html` in production. The app uses hash routes, so its routes work at either path. The app is saved for offline use as `app.html`, so test offline behavior there (`npm run build && npm run preview`, then open `/app.html`).
 
 ## Working on it
 
