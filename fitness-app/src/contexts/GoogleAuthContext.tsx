@@ -28,7 +28,7 @@ import {
 } from '../utils/googleDrive';
 import { loadApiKey, clearKeyFromMemory, revokeSession } from '../utils/apiKeyManager';
 import { today } from '../utils/dateHelpers';
-import { hashPayload } from '../utils/payloadHash';
+import { hashPayload, sha256Hex } from '../utils/payloadHash';
 import { backupOverdue } from '../utils/syncSchedule';
 import {
   chooseBase,
@@ -333,6 +333,29 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
     return true;
   }, [markSynced]);
 
+  // Drive holds exactly what this device last uploaded, but this device never
+  // recorded that version: the app closed or lost its connection before Drive's
+  // reply arrived, or Drive reported a different time than its file list does.
+  // Without this the next check would take the device's own upload for another
+  // device's and show "Newer changes from your other device". Matching on Drive's
+  // checksum of the content makes this safe whoever wrote the file: the content
+  // is byte for byte what this device sent. Records what the reply would have.
+  const recognizeOwnUpload = useCallback(async (
+    remote: { modifiedTime: string; sha256Checksum?: string },
+    email: string,
+  ) => {
+    if (!remote.sha256Checksum || localStorage.getItem(DRIVE_VERSION_KEY) === remote.modifiedTime) return;
+    const state = await loadSyncState(email);
+    const own = state.ownUpload;
+    if (!own || own.sha256 !== remote.sha256Checksum.toLowerCase()) return;
+    if (own.hash) localStorage.setItem(SYNC_HASH_KEY, own.hash);
+    rememberDriveState(remote.modifiedTime, own.profileIds.map((id) => ({ id })));
+    state.pending = { version: remote.modifiedTime, prints: own.prints };
+    state.seen = { version: remote.modifiedTime, lineage: own.lineage };
+    await saveSyncState(state);
+    markSynced();
+  }, [markSynced]);
+
   // Uploads this device's data when it differs from what Drive last accepted.
   // `force` uploads even when nothing changed (Sync Now). `autoPull` (at launch)
   // loads another device's newer upload straight away instead of asking first.
@@ -364,6 +387,7 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
 
       setSyncStatus('syncing');
       const remote = await findSyncFile(token);
+      if (remote) await recognizeOwnUpload(remote, user.email);
       if (remote && driveChangedSince(remote)) {
         // Another device uploaded since this one last synced. Uploading now would
         // overwrite its changes (or bring back what it deleted), so load them
@@ -399,12 +423,21 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
       const lineage = remote
         ? [remote.modifiedTime, ...(state.seen?.version === remote.modifiedTime ? state.seen.lineage : [])].slice(0, LINEAGE_KEPT)
         : [];
-      const uploaded = await uploadSyncData(token, JSON.stringify({ ...data, lineage }), remote?.id);
+      const content = JSON.stringify({ ...data, lineage });
+      const prints = printsOf(itemizeForSync(data));
+      // Written down first, so the upload is still recognized as this device's
+      // own if the app closes before Drive's reply arrives (recognizeOwnUpload).
+      const sha256 = await sha256Hex(content);
+      state.ownUpload = sha256
+        ? { sha256, hash, prints, lineage, profileIds: data.profiles.map((p) => p.id) }
+        : null;
+      await saveSyncState(state);
+      const uploaded = await uploadSyncData(token, content, remote?.id);
       if (hash) localStorage.setItem(SYNC_HASH_KEY, hash);
       const version = uploaded.modifiedTime ?? (await findSyncFile(token))?.modifiedTime;
       rememberDriveState(version, data.profiles);
       if (version) {
-        state.pending = { version, prints: printsOf(itemizeForSync(data)) };
+        state.pending = { version, prints };
         state.seen = { version, lineage };
       }
       await saveSyncState(state);
@@ -431,7 +464,7 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
     } finally {
       pushingRef.current = false;
     }
-  }, [markSynced, user, loadFromDrive]);
+  }, [markSynced, user, loadFromDrive, recognizeOwnUpload]);
 
   const signIn = useCallback(async (): Promise<boolean> => {
     setIsLoading(true);
@@ -512,9 +545,10 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
     const token = getAccessToken();
     if (!token || !user) return false;
     const remote = await findSyncFile(token);
+    if (remote) await recognizeOwnUpload(remote, user.email);
     if (!remote || !driveChangedSince(remote)) return false;
     return loadFromDrive(token, remote, user.email);
-  }, [user, loadFromDrive]);
+  }, [user, loadFromDrive, recognizeOwnUpload]);
 
   const manualSync = useCallback(async () => {
     if (!user) return;

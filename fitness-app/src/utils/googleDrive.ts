@@ -7,6 +7,8 @@ interface DriveFile {
   id: string;
   name: string;
   modifiedTime: string;
+  /** Drive's SHA-256 of the file content (lowercase hex), when Drive has computed it. */
+  sha256Checksum?: string;
 }
 
 async function driveRequest(token: string, url: string, options?: RequestInit) {
@@ -25,7 +27,7 @@ async function driveRequest(token: string, url: string, options?: RequestInit) {
 export async function findSyncFile(token: string): Promise<DriveFile | null> {
   const res = await driveRequest(
     token,
-    `https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=name='${SYNC_FILE_NAME}'&fields=files(id,name,modifiedTime)&orderBy=modifiedTime desc&pageSize=1`,
+    `https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=name='${SYNC_FILE_NAME}'&fields=files(id,name,modifiedTime,sha256Checksum)&orderBy=modifiedTime desc&pageSize=1`,
   );
   const data = await res.json();
   return data.files?.[0] || null;
