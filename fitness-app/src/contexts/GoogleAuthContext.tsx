@@ -8,7 +8,6 @@ import {
   clearStoredUser,
   getAccessToken,
   requireAccessToken,
-  silentAccessToken,
   silentRefresh,
   invalidateAccessToken,
   type GoogleUser,
@@ -26,7 +25,7 @@ import {
   saveSyncSnapshot,
   type SyncSnapshot,
 } from '../utils/googleDrive';
-import { loadApiKey, clearKeyFromMemory, revokeSession } from '../utils/apiKeyManager';
+import { loadApiKey, clearKeyFromMemory } from '../utils/apiKeyManager';
 import { today } from '../utils/dateHelpers';
 import { hashPayload, sha256Hex } from '../utils/payloadHash';
 import { backupOverdue } from '../utils/syncSchedule';
@@ -148,8 +147,6 @@ interface GoogleAuthContextType {
   isSignedIn: boolean;
   isLoading: boolean;
   keyLoaded: boolean;
-  keyLoadError: boolean;
-  reconnectApiKey: () => Promise<boolean>;
   signIn: () => Promise<boolean>;
   signOut: () => void;
   deleteCloudDataAndSignOut: () => Promise<void>;
@@ -170,8 +167,6 @@ const GoogleAuthContext = createContext<GoogleAuthContextType>({
   isSignedIn: false,
   isLoading: false,
   keyLoaded: false,
-  keyLoadError: false,
-  reconnectApiKey: async () => false,
   signIn: async () => false,
   signOut: () => {},
   deleteCloudDataAndSignOut: async () => {},
@@ -194,7 +189,6 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<GoogleUser | null>(() => getStoredUser());
   const [isLoading, setIsLoading] = useState(false);
   const [keyLoaded, setKeyLoaded] = useState(false);
-  const [keyLoadError, setKeyLoadError] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
   const [lastSynced, setLastSynced] = useState<string | null>(
     () => localStorage.getItem('fitos-last-synced'),
@@ -219,45 +213,20 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
     return () => { cancelled = true; };
   }, [user]);
 
-  // Load the user's API key whenever the signed-in user changes. It is kept on
-  // this device (see apiKeyManager.ts), so a normal load never touches the
-  // network. Only the one-time move off the old key server does, and only then
-  // is the token getter called. The getter is silent-only: an interactive
-  // Google popup triggered from this background effect (not a click) gets
-  // blocked by browsers anyway, so on failure we just flag it and let the UI
-  // offer a real reconnect button.
+  // Load the user's API key whenever the signed-in user changes. It is kept
+  // only on this device (see apiKeyManager.ts), so this never uses the network.
   // On sign-out (user === null) the in-memory key is wiped immediately.
   useEffect(() => {
     if (!user) {
       clearKeyFromMemory();
       setKeyLoaded(false);
-      setKeyLoadError(false);
       return;
     }
     setKeyLoaded(false);
-    setKeyLoadError(false);
-    loadApiKey(user.email, silentAccessToken)
-      .then(() => setKeyLoaded(true))
-      .catch(() => {
-        setKeyLoaded(true);
-        setKeyLoadError(true);
-      });
+    loadApiKey(user.email)
+      .catch((err) => console.error('Could not load the saved API key:', err))
+      .finally(() => setKeyLoaded(true));
   }, [user?.email]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Retries the key load with an interactive Google prompt. Must be called from a
-  // real click handler so the resulting popup isn't blocked.
-  const reconnectApiKey = useCallback(async (): Promise<boolean> => {
-    if (!user) return false;
-    try {
-      await loadApiKey(user.email, signInWithGoogle);
-      setKeyLoaded(true);
-      setKeyLoadError(false);
-      return true;
-    } catch (err) {
-      console.error('Failed to reconnect for API key reload:', err);
-      return false;
-    }
-  }, [user]);
 
   const markSynced = useCallback(() => {
     const now = new Date().toISOString();
@@ -499,10 +468,6 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
   }, [markSynced, loadFromDrive]);
 
   const signOut = useCallback(() => {
-    // Best-effort, not awaited — local sign-out shouldn't wait on the network.
-    // Kills the stored API-key session server-side immediately (see
-    // revokeSession) rather than leaving it valid until it naturally expires.
-    if (user) revokeSession(user.email).catch(() => {});
     clearStoredUser();
     for (const key of [SYNC_HASH_KEY, SNAPSHOT_DATE_KEY, DRIVE_VERSION_KEY, KNOWN_PROFILES_KEY]) {
       localStorage.removeItem(key);
@@ -519,7 +484,7 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
       clearInterval(syncTimerRef.current);
       syncTimerRef.current = null;
     }
-  }, [user]);
+  }, []);
 
   // Throws, leaving the user signed in, if Drive couldn't be cleared: signing out
   // with Drive data left behind means the next sign-in quietly restores all of it.
@@ -724,8 +689,6 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
         isSignedIn: !!user,
         isLoading,
         keyLoaded,
-        keyLoadError,
-        reconnectApiKey,
         signIn,
         signOut,
         deleteCloudDataAndSignOut,
