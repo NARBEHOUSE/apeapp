@@ -44,7 +44,7 @@ import { ClientView } from '../components/coach/ClientView';
 import { CoachHistory as CoachHistoryComponent } from '../components/coach/CoachHistory';
 // USDA now uses Cloudflare Worker proxy — no user key needed
 import { testClaudeKey } from '../utils/claudeVision';
-import { saveApiKey, deleteApiKey, getApiKey, detectProvider, getLastSessionError } from '../utils/apiKeyManager';
+import { saveApiKey, deleteApiKey, getApiKey, detectProvider } from '../utils/apiKeyManager';
 import {
   exportAllData, downloadJSON, importData, clearAllData,
   exportAllPrograms, importProgramsBundle,
@@ -101,7 +101,7 @@ type Section = 'google' | 'coach' | 'theme' | 'api' | 'dashboard' | 'reports' | 
 const REST_OPTIONS = [0, 60, 90, 120];
 
 export function Settings({ profile, onUpdateProfile, onSetMacroTargetHistory, profiles, onLogout }: Props) {
-  const { user: googleUser, isSignedIn: googleSignedIn, signIn: googleSignIn, signOut: googleSignOut, deleteCloudDataAndSignOut, syncStatus, lastSynced, syncNow, listSnapshots, restoreSnapshot, listSyncBin, restoreFromSyncBin, isLoading: googleLoading, keyLoaded, keyLoadError, reconnectApiKey } = useGoogleAuth();
+  const { user: googleUser, isSignedIn: googleSignedIn, signIn: googleSignIn, signOut: googleSignOut, deleteCloudDataAndSignOut, syncStatus, lastSynced, syncNow, listSnapshots, restoreSnapshot, listSyncBin, restoreFromSyncBin, isLoading: googleLoading, keyLoaded } = useGoogleAuth();
   const [snapshots, setSnapshots] = useState<SyncSnapshot[] | null>(null);
   const [binItems, setBinItems] = useState<SyncBinItem[] | null>(null);
   const [binRestoring, setBinRestoring] = useState<string | null>(null);
@@ -143,11 +143,9 @@ export function Settings({ profile, onUpdateProfile, onSetMacroTargetHistory, pr
   const claudeEnabled = !!claudeKey.trim();
 
   // Once the key has loaded on page load, populate the key field if it was empty.
-  const [sessionDiagError, setSessionDiagError] = useState<string | null>(null);
   useEffect(() => {
     if (keyLoaded) {
       setClaudeKey((prev) => prev || getApiKey());
-      setSessionDiagError(getLastSessionError());
     }
   }, [keyLoaded]);
   const [showClaudeKey, setShowClaudeKey] = useState(false);
@@ -696,18 +694,6 @@ export function Settings({ profile, onUpdateProfile, onSetMacroTargetHistory, pr
   };
 
   // API Key handlers
-  const [reconnectingKey, setReconnectingKey] = useState(false);
-  const handleReconnectApiKey = async () => {
-    setReconnectingKey(true);
-    try {
-      const ok = await reconnectApiKey();
-      if (ok) setClaudeKey(getApiKey());
-    } finally {
-      setSessionDiagError(getLastSessionError());
-      setReconnectingKey(false);
-    }
-  };
-
   const [claudeError, setClaudeError] = useState<string | null>(null);
 
   const handleSaveClaudeKey = async (): Promise<boolean> => {
@@ -727,8 +713,6 @@ export function Settings({ profile, onUpdateProfile, onSetMacroTargetHistory, pr
       setClaudeStatus('invalid');
       setTimeout(() => setClaudeStatus('idle'), 5000);
       return false;
-    } finally {
-      setSessionDiagError(getLastSessionError());
     }
   };
 
@@ -1551,28 +1535,9 @@ export function Settings({ profile, onUpdateProfile, onSetMacroTargetHistory, pr
               <p className="text-[0.6875rem] text-text-muted">
                 Kept only on this device, locked, and never synced or backed up. Add it on each device you use.
               </p>
-              {keyLoadError && !claudeKey.trim() && googleSignedIn && (
-                <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-warning/10 border border-warning/20">
-                  <p className="text-[0.6875rem] text-text-secondary">
-                    Couldn't reach the old key server to look for your saved key. Reconnect to try again.
-                  </p>
-                  <button
-                    onClick={handleReconnectApiKey}
-                    disabled={reconnectingKey}
-                    className="btn-secondary px-3 py-1 text-xs whitespace-nowrap disabled:opacity-40"
-                  >
-                    {reconnectingKey ? 'Reconnecting…' : 'Reconnect'}
-                  </button>
-                </div>
-              )}
               {claudeError && (
                 <p className="text-[0.6875rem] text-danger break-words">
                   {claudeError}
-                </p>
-              )}
-              {sessionDiagError && (
-                <p className="text-[0.625rem] text-text-muted break-words">
-                  Persistence diagnostic: {sessionDiagError}
                 </p>
               )}
             </div>

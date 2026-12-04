@@ -59,8 +59,10 @@ Left out: changing the Worker itself, wiping the keys still stored in its KV sto
 - [x] (2026-12-04) Settings wording, privacy texts, `CLAUDE.md`, data map.
 - [x] (2026-12-04) Lint, tests, build, headless run: all passed.
 - [x] (2026-12-04) Privacy texts and the landing page also cover coach invitations, Cloudflare's request records and the coach Drive scope.
-- [ ] Maintainer reviews the privacy wording and merges.
-- [ ] Cleanup after the move, in the order given in Outcome.
+- [x] (2026-12-04) Maintainer reviewed and merged #15; it is live.
+- [x] (2026-12-04) Cleanup step 1: the only key on the server was the maintainer's, and it moved to their phone. The KV store now holds no `key:` entries.
+- [x] (2026-12-04) Cleanup step 2, in a separate pull request: the move, the Worker session code and the Reconnect message are removed. On load, devices delete the leftover session pass (`ape-worker-session`) and `server:` markers. A plain-text key from a very old version is still locked into `ape-keys`, without the network.
+- [ ] Cleanup step 3: delete the `ape-app-apikeys` Worker and its KV namespace once step 2 is live.
 
 ## Surprises and discoveries
 
@@ -75,7 +77,7 @@ Left out: changing the Worker itself, wiping the keys still stored in its KV sto
 - **Observed:** `PRIVACY.md` listed only `drive.appdata` and `drive.file`, but coach mode asks for full `drive` access. The in-app policy already said so.
   **Evidence:** `COACH_SCOPES` in `fitness-app/src/utils/googleAuth.ts`.
 - **Observed:** the USDA relay still allows only the old `https://narbehouse.github.io` origin, so browsers block every USDA food search and barcode lookup on apenth.com.
-  **Evidence:** the relay answers with `Access-Control-Allow-Origin: https://narbehouse.github.io`, and a headless search on apenth.com fails with "Failed to fetch". The fix is in the Worker, outside this repo, and waits for the maintainer.
+  **Evidence:** the relay answers with `Access-Control-Allow-Origin: https://narbehouse.github.io`, and a headless search on apenth.com fails with "Failed to fetch". Fixed in the Worker on 2026-12-04 with the maintainer's OK: it now allows apenth.com too, and a headless search from apenth.com works.
 
 ## Decision log
 
@@ -91,10 +93,18 @@ Left out: changing the Worker itself, wiping the keys still stored in its KV sto
   **Why:** the copy is no longer needed once it is on the device. Bumping the epoch would end other devices' sessions and make them show Reconnect just to learn the server is empty.
   **Ruled out:** leaving the copy for other devices to fetch (keeps NARBE holding keys).
   **Date, who:** 2026-12-04, Claude for the maintainer.
+- **Decision:** remove the move code on the day #15 shipped.
+  **Why:** the KV store held one key, the maintainer's, and it has moved, so nobody can lose a key; the maintainer's other devices take the key pasted once.
+  **Ruled out:** waiting weeks for moves that nobody else needs.
+  **Date, who:** 2026-12-04, Claude for the maintainer, following the cleanup order the maintainer agreed to.
+- **Decision:** keep locking a plain-text key left by a very old version into `ape-keys` on load.
+  **Why:** such a key sits readable in localStorage on a device that never ran the move. Locking it needs no server and keeps the person's key.
+  **Ruled out:** erasing it (the person loses the key) and leaving it (it stays readable).
+  **Date, who:** 2026-12-04, Claude for the maintainer.
 
 ## Outcome
 
-Pending merge. Cleanup afterwards, in this order:
+#15 shipped on 2026-12-04, and the only stored key moved the same day. Steps 1 and 2 below are done; step 3 waits until step 2 is live. Cleanup, in this order:
 
 1. Wait until the people who had a key on the server have opened the updated app signed in; each move deletes that person's server copy. The KV store's entry list shows who is left (`key:<email>` entries are keys; `epoch:<email>` entries are only sign-out counters).
 2. Remove the move code from `fitness-app/src/utils/apiKeyManager.ts` (the Worker session code, `moveFromServer`, `clearServerCopy` and the `server:` markers) and the Reconnect message in `Settings.tsx`, in a pull request of its own. Anyone whose key was still on the server pastes it again.

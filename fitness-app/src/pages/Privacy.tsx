@@ -32,7 +32,7 @@ export function Privacy() {
       <section className="space-y-2">
         <h2 className="text-lg font-semibold">Overview</h2>
         <p className="text-sm text-text-secondary leading-relaxed">
-          Aesthetic Physique Enthusiast Application (APE) is a fitness tracking application developed by NARBE LLC. This policy describes how the app collects, uses, and protects your information. Your fitness data is stored locally on your device or in your personal Google Drive account, never on NARBE LLC servers. The app uses a few small NARBE LLC services on Cloudflare: one relays food searches, one delivers coach invitations, and one moves AI keys saved by earlier versions of the app onto your device (see "Food Lookups", "Coach Sharing", and "AI API Keys" below). NARBE LLC does not collect, store, or access your fitness data.
+          Aesthetic Physique Enthusiast Application (APE) is a fitness tracking application developed by NARBE LLC. This policy describes how the app collects, uses, and protects your information. Your fitness data is stored locally on your device or in your personal Google Drive account, never on NARBE LLC servers. The app uses two small NARBE LLC services on Cloudflare: one relays food searches and one delivers coach invitations (see "Food Lookups" and "Coach Sharing" below). NARBE LLC does not collect, store, or access your fitness data.
         </p>
       </section>
 
@@ -59,7 +59,7 @@ export function Privacy() {
           If you choose to use AI features, APE requires you to provide your own API key from a third-party AI provider (such as Anthropic, OpenAI, OpenRouter, Groq, or Google). Your API key is stored only on the device where you add it, encrypted with a key that your browser creates and does not let any website copy out. It is never sent to NARBE LLC, never included in Google Drive sync data or backup files, and never logged or shared. API calls made using your key go directly from your device to the provider's servers. NARBE LLC has no visibility into those calls. Add your key on each device you use. Signing out keeps it encrypted on that device for your next sign-in; remove it at any time in Settings, and deleting all your data removes it too. You are responsible for your own API usage costs and for complying with your provider's terms of service.
         </p>
         <p className="text-sm text-text-secondary leading-relaxed">
-          Earlier versions of APE kept an encrypted copy of your key on a NARBE LLC key server so it could follow your Google account between devices. The next time you open the app while signed in, it moves that copy onto your device and deletes it from the server.
+          Earlier versions of APE kept an encrypted copy of your key on a NARBE LLC key server so it could follow your Google account between devices. That server no longer holds any keys, and the app no longer uses it.
         </p>
       </section>
 

@@ -60,7 +60,7 @@ The bottom-nav labels differ from the route names: Home `/dashboard`, Train `/wo
 The key prefix is meaningful:
 
 - `fitos-*` is user data and settings. Sync and backup sweep up every `fitos-*` key that is not on the `SKIP_SYNC` list in `utils/googleDrive.ts`, and `clearAllData` deletes them all.
-- `ape-*` is device-local bookkeeping (sync hash, Drive version, Worker session, backup hash). It is kept outside the `fitos-` prefix on purpose so it is never synced or backed up. The same goes for the separate IndexedDB databases `ape-sync` (`utils/syncState.ts`: the sync merge state and the sync bin) and `ape-keys` (`utils/apiKeyManager.ts`: the locked AI API key).
+- `ape-*` is device-local bookkeeping (sync hash, Drive version, backup hash). It is kept outside the `fitos-` prefix on purpose so it is never synced or backed up. The same goes for the separate IndexedDB databases `ape-sync` (`utils/syncState.ts`: the sync merge state and the sync bin) and `ape-keys` (`utils/apiKeyManager.ts`: the locked AI API key).
 
 Pick the prefix deliberately when adding a key, and add device-only or sensitive `fitos-*` keys to the skip lists on both the gather and restore sides.
 
@@ -96,8 +96,10 @@ A client shares a Drive folder (`APE Coach Share/Coach - <email>/`) containing `
 
 - Every AI request goes through `callAI` in `utils/aiAdapter.ts`, as a direct browser-to-provider `fetch`. The provider is inferred from the key prefix by `detectProvider` (Anthropic, OpenAI, OpenRouter, Gemini), and model IDs are hardcoded in `MODELS`.
 - The key is kept only on the device, one per Google account, in the IndexedDB database `ape-keys`. It is locked with a non-extractable WebCrypto key (`utils/deviceKeyLock.ts`), so the app can use the lock but no script can export it, and the unlocked key exists only in a module variable in `utils/apiKeyManager.ts`. AI features still need a Google sign-in. Sync, backups and coach shares never include it; signing out keeps it locked on the device; removing it in Settings or clearing all data erases it.
-- Until December 2026 an encrypted copy was stored through a Cloudflare Worker, locked with a key derived from the account's email, so the Worker's operator could have unlocked it. `loadApiKey` moves each account's copy, and the older plain-text localStorage keys, onto the device once, then deletes it from the Worker. Do not store keys on a server again. `docs/plan/2026-12-04-device-only-ai-keys.md` has the reasons and the move's rules.
-- USDA food search goes through a second Worker proxy (`utils/usda.ts`); Open Food Facts is called directly.
+- Until December 2026 an encrypted copy was stored through a Cloudflare Worker, locked with a key derived from the account's email, so the Worker's operator could have unlocked it. Those copies were moved onto devices and deleted, and the app no longer contacts that Worker. `loadApiKey` still locks a plain-text key left in localStorage by very old versions into `ape-keys`, then erases it. Do not store keys on a server again. `docs/plan/2026-12-04-device-only-ai-keys.md` has the reasons.
+- USDA food search goes through a Worker proxy (`utils/usda.ts`), and Open Food Facts is called directly.
+- Coach invitations go through another Worker (`utils/coachInvites.ts`), which keeps the coach's name and both email addresses until 30 days after the latest invitation or answer for that address.
+- `PRIVACY.md`, `fitness-app/src/pages/Privacy.tsx` and `landing.html` describe both Workers. Update them when either Worker changes what it receives or keeps.
 - The Worker source is not in this repo. It lives in the gitignored `cloudflare (donotupload to github)/` folder.
 
 ## Conventions that cause bugs when missed
