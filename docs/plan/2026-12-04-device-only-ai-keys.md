@@ -26,7 +26,7 @@ A person's AI API key is kept only on the device where they add it, locked so th
    - `deleteKeyDatabase()` for clear-all.
 3. `Settings.tsx`: new call signatures, a line under the key field ("Kept only on this device, locked, and never synced or backed up. Add it on each device you use."), and the Reconnect message now says the app couldn't reach the old key server to look for a saved key (it shows for people who never saved one too, so it must not claim a key is there).
 4. `exportImport.ts` `clearAllData` deletes `ape-keys`.
-5. Privacy texts, `CLAUDE.md` and the data map describe the new storage. The privacy texts also disclose the USDA relay, which the "no backend servers" sentences did not.
+5. Privacy texts, `CLAUDE.md` and the data map describe the new storage. The privacy texts also disclose the USDA relay and the coach-invite service, which the "no backend servers" sentences did not, and that Cloudflare may keep request records for a few days.
 
 Left out: changing the Worker itself, wiping the keys still stored in its KV store, and removing the move code. Those come after people have moved their keys, in the order given in Outcome, and the Cloudflare part needs the maintainer's login.
 
@@ -58,6 +58,7 @@ Left out: changing the Worker itself, wiping the keys still stored in its KV sto
 - [x] (2026-12-04) Device store, move, save, remove, clear-all.
 - [x] (2026-12-04) Settings wording, privacy texts, `CLAUDE.md`, data map.
 - [x] (2026-12-04) Lint, tests, build, headless run: all passed.
+- [x] (2026-12-04) Privacy texts and the landing page also cover coach invitations, Cloudflare's request records and the coach Drive scope.
 - [ ] Maintainer reviews the privacy wording and merges.
 - [ ] Cleanup after the move, in the order given in Outcome.
 
@@ -69,6 +70,12 @@ Left out: changing the Worker itself, wiping the keys still stored in its KV sto
   **Evidence:** `fitness-app/src/utils/usda.ts` line 1, `PROXY_URL`; `PRIVACY.md` "Overview" before this change.
 - **Observed:** sign-out and "Delete all data" left the server copy in place; only removing the key in Settings deleted it.
   **Evidence:** before this change, `clearKeyFromMemory` said so in its comment, and `deleteApiKey` had one caller, `Settings.tsx`.
+- **Observed:** the privacy texts did not mention the coach-invite service, which keeps the coach's name and both email addresses on Cloudflare until 30 days after the latest invitation to that address or answer from it.
+  **Evidence:** `WORKER_URL` in `fitness-app/src/utils/coachInvites.ts`; the Worker (source in the gitignored Cloudflare folder) rewrites each invited address's list with a 30-day `expirationTtl` on every invitation and answer.
+- **Observed:** `PRIVACY.md` listed only `drive.appdata` and `drive.file`, but coach mode asks for full `drive` access. The in-app policy already said so.
+  **Evidence:** `COACH_SCOPES` in `fitness-app/src/utils/googleAuth.ts`.
+- **Observed:** the USDA relay still allows only the old `https://narbehouse.github.io` origin, so browsers block every USDA food search and barcode lookup on apenth.com.
+  **Evidence:** the relay answers with `Access-Control-Allow-Origin: https://narbehouse.github.io`, and a headless search on apenth.com fails with "Failed to fetch". The fix is in the Worker, outside this repo, and waits for the maintainer.
 
 ## Decision log
 

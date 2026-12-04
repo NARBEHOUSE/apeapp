@@ -5,7 +5,7 @@
 
 ## Overview
 
-Aesthetic Physique Enthusiast Application (APE) is a fitness tracking application that runs in your browser. All user data is stored locally on your device or in your personal Google Drive account, never on NARBE LLC servers. The only NARBE LLC service the app uses is a small relay for food searches (see "Food Lookups" below), which receives only what you search for. NARBE LLC does not collect, store, or access your fitness data.
+Aesthetic Physique Enthusiast Application (APE) is a fitness tracking application that runs in your browser. Your fitness data is stored locally on your device or in your personal Google Drive account, never on NARBE LLC servers. The app uses a few small NARBE LLC services on Cloudflare: one relays food searches, one delivers coach invitations, and one moves AI keys saved by earlier versions of the app onto your device (see "Food Lookups", "Coach Sharing", and "AI API Keys" below). NARBE LLC does not collect, store, or access your fitness data.
 
 ## Data Storage
 
@@ -15,11 +15,12 @@ Aesthetic Physique Enthusiast Application (APE) is a fitness tracking applicatio
 
 ## Google API Usage & Scopes
 
-APE uses Google Sign-In for authentication and the Google Drive API for data synchronization. The app requests the following permissions:
+APE uses Google Sign-In for authentication and the Google Drive API for data synchronization. The app may request the following permissions, depending on how you use it:
 
 - **openid, email, profile** — To identify your Google account and display your name and profile picture within the app.
 - **drive.appdata** — To read and write app-specific sync data in a hidden folder in your Google Drive that is not visible to you or other apps.
 - **drive.file** — To create and manage files the app creates in your Google Drive, such as the "APE App" folder, progress photos, and coach sharing files. The app can only access files it has created — it cannot read, modify, or delete any other files in your Drive.
+- **drive** (coach mode only) — Requested only when you use the app as a coach, to view or push changes to a client's shared file. This broader scope is needed because the client's file was created under the client's own Google account. The app uses it only to read and write the client-shared files you have been given access to, and to save backups of them in your own Drive. It does not scan, read, index, or access any other files in your Google Drive.
 
 APE's use of Google API data adheres to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements:
 
@@ -36,6 +37,8 @@ If you choose to share your data with a coach, the app creates a file in your Go
 Progress photos shared with a coach are stored as individual files in your Google Drive's "APE App/Progress Photos" folder. The coach can only access these photos through authenticated Google Drive API calls using their own Google account.
 
 Coaches may back up client data to their own Google Drive for safekeeping. This backup is stored in the coach's personal Drive, not on any NARBE LLC server.
+
+**Coach invitations:** When a coach invites someone by email, the invitation goes through a small NARBE LLC service on Cloudflare so the invited person's app can find it. The service holds the coach's name and email address and the invited email address, and the app shows the invitation only to the invited Google account. An invitation is deleted when it is accepted or declined. Everything the service holds for an email address is deleted 30 days after the latest invitation to that address or answer from it. To confirm which account is asking, the app sends the service a Google sign-in token, which the service checks with Google and does not keep.
 
 ## AI API Keys
 
@@ -59,7 +62,7 @@ Data sent to an AI provider is handled under that provider's terms of service, p
 
 ## Data Collection
 
-NARBE LLC does not collect any personal data, usage analytics, telemetry, crash reports, or behavioral data from APE users. The app runs entirely in your browser. There are no tracking pixels, analytics scripts, or third-party data collection tools embedded in the application.
+Apart from what the services described above receive, NARBE LLC does not collect any personal data, usage analytics, telemetry, crash reports, or behavioral data from APE users. Cloudflare, which runs those services, may keep a record of each request, such as the IP address and what was asked for, for a few days for security and troubleshooting. The app itself runs entirely in your browser. There are no tracking pixels, analytics scripts, or third-party data collection tools embedded in the application.
 
 ## Data Deletion
 
@@ -67,7 +70,7 @@ You can delete all your data at any time from within the app (Settings > Data Ma
 
 ## Children's Privacy
 
-APE is not directed at children under the age of 13. We do not knowingly collect personal information from children under 13. Since APE does not send personal information to NARBE LLC, no children's data is collected or stored by us.
+APE is not directed at children under the age of 13. We do not knowingly collect personal information from children under 13. The only personal information NARBE LLC's services handle is described above, such as the email addresses in a coach invitation. If you believe we hold information about a child under 13, contact us and we will delete it.
 
 ## Changes to This Policy
 
