@@ -1,21 +1,45 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
 const base = '/';
 
+// The live site serves the app as app.html, because the deploy workflow puts
+// the landing page at index.html. Writing app.html here, during the build,
+// puts it in the service worker's precache, so the installed app opens offline.
+// (When the deploy workflow made the copy, the service worker never saw it.)
+function appHtml(): Plugin {
+  return {
+    name: 'ape:app-html',
+    apply: 'build',
+    enforce: 'post',
+    generateBundle(_options, bundle) {
+      const page = bundle['index.html'];
+      if (!page || page.type !== 'asset') this.error('index.html is missing from the build output');
+      this.emitFile({ type: 'asset', fileName: 'app.html', source: page.source });
+    },
+  };
+}
+
 export default defineConfig({
   base,
   plugins: [
     react(),
+    appHtml(),
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg', 'icons/*.png'],
       workbox: {
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         globPatterns: ['**/*.{js,css,html,png,svg,ico}'],
-        globIgnores: ['**/logo*.png'],
+        // index.html is left out: on the live site it is the landing page,
+        // swapped in after the build. Precached under the app's revision, an
+        // old copy of the landing page would keep being served.
+        globIgnores: ['**/logo*.png', 'index.html'],
         navigateFallback: 'app.html',
+        // Only the app's own page falls back to the saved copy; the landing
+        // page and anything else always come from the network.
+        navigateFallbackAllowlist: [/^\/app\.html/],
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/falling-cloud-a632\.narbehousellc\.workers\.dev\/.*/i,
