@@ -2,7 +2,7 @@
 
 - **Status:** In progress
 - **Started:** 2026-12-04
-- **Pull requests:** #15
+- **Pull requests:** #15, #16
 
 ## Purpose
 
@@ -61,7 +61,7 @@ Left out: changing the Worker itself, wiping the keys still stored in its KV sto
 - [x] (2026-12-04) Privacy texts and the landing page also cover coach invitations, Cloudflare's request records and the coach Drive scope.
 - [x] (2026-12-04) Maintainer reviewed and merged #15; it is live.
 - [x] (2026-12-04) Cleanup step 1: the only key on the server was the maintainer's, and it moved to their phone. The KV store now holds no `key:` entries.
-- [x] (2026-12-04) Cleanup step 2, in a separate pull request: the move, the Worker session code and the Reconnect message are removed. On load, devices delete the leftover session pass (`ape-worker-session`) and `server:` markers. A plain-text key from a very old version is still locked into `ape-keys`, without the network.
+- [x] (2026-12-04) Cleanup step 2, in #16: the move, the Worker session code and the Reconnect message are removed. On load, devices delete the leftover session pass (`ape-worker-session`) and `server:` markers. A plain-text key from a very old version is still locked into `ape-keys`, without the network.
 - [ ] Cleanup step 3: delete the `ape-app-apikeys` Worker and its KV namespace once step 2 is live.
 
 ## Surprises and discoveries
