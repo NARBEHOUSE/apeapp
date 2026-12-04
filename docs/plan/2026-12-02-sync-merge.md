@@ -2,7 +2,7 @@
 
 - **Status:** Shipped; follow-up in review
 - **Started:** 2026-12-02
-- **Pull requests:** #8, and a follow-up for the own-upload fix below
+- **Pull requests:** #8, #13 (own-upload fix below)
 
 ## Purpose
 
