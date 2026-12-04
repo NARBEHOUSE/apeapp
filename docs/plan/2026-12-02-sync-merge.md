@@ -1,8 +1,8 @@
 # Merge Drive's copy item by item instead of overwriting
 
-- **Status:** In review
+- **Status:** Shipped; follow-up in review
 - **Started:** 2026-12-02
-- **Pull requests:** #8
+- **Pull requests:** #8, and a follow-up for the own-upload fix below
 
 ## Purpose
 
@@ -112,7 +112,8 @@ On real devices: sign in on phone and computer. Delete an entry on the phone and
 - [x] (2026-12-02) Merge in `loadFromDrive`, lineage and pending on upload, held removals, sign-out and clear-all
 - [x] (2026-12-02) Banner, Settings status and bin list
 - [x] (2026-12-02) Build, lint, Node merge checks (37), two-device browser checks (40)
-- [ ] Maintainer review and merge
+- [x] (2026-12-02) Merged as #8 and released
+- [x] (2026-12-04) Follow-up: a device recognizes its own upload when Drive's reply was lost (see Surprises)
 - [ ] Check on the maintainer's phone and computer after release
 
 ## Surprises and discoveries
@@ -123,6 +124,10 @@ On real devices: sign in on phone and computer. Delete an entry on the phone and
   **Evidence:** the control case in the Node check. Uploads therefore carry `lineage`, and deletes only travel when the base is in it.
 - **Observed:** after a load, a device used to compare its next upload against its own previous upload, not against what Drive now holds. A device keeping held items could then skip uploading them, and a device that already matched Drive could upload an identical copy back.
   **Evidence:** reasoning about `SYNC_HASH_KEY`; `noteDriveMatch` now sets or clears it after each load.
+
+- **Observed:** after the release, the maintainer kept seeing a sync banner on one device with no other device in use. A device that loses Drive's reply to an upload (the app is closed or loses its connection mid-upload, which is easy on a phone right after logging something) never records the version it wrote. Its next check then takes its own upload for another device's: mid-session it shows "Newer changes from your other device", and at launch it downloads and merges its own upload and reloads. This predates the merge; the old restore had the same trigger.
+  **Evidence:** a one-device headless run where the fake Drive stores an upload and drops the reply. On the released code (1d20aae) the next save showed the banner and did not upload, and reopening downloaded the device's own file. With the follow-up, 7 of 7 checks pass and the two-device run still passes 40 of 40.
+  **Fix:** before each upload the device writes down the SHA-256 of the exact file content (`ownUpload` in the `ape-sync` state). `findSyncFile` also asks Drive for `sha256Checksum`. When Drive's file matches it, the device records the version a successful reply would have. Matching on content is safe whoever wrote the file. If Drive doesn't report a checksum, nothing changes.
 
 ## Decision log
 
@@ -146,4 +151,4 @@ On real devices: sign in on phone and computer. Delete an entry on the phone and
 
 ## Outcome
 
-Not finished yet.
+Shipped in #8 on 2026-12-02. Loading Drive's copy now merges item by item, deletes travel with a prompt for large batches, and the sync bin keeps what sync removed or replaced. The follow-up stops a device from taking its own upload for another device's after a lost reply. Still open: checking on the maintainer's phone and computer.
