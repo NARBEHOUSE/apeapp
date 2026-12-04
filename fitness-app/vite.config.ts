@@ -1,8 +1,27 @@
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
+import { CONTENT_SECURITY_POLICY } from './src/utils/contentSecurityPolicy';
 
 const base = '/';
+
+// Puts the Content Security Policy (src/utils/contentSecurityPolicy.ts) in the
+// built page, right after the charset tag so it comes before every script. Build
+// only: the dev server's hot reload needs inline scripts the policy would block.
+function contentSecurityPolicy(): Plugin {
+  const charset = '<meta charset="UTF-8" />';
+  return {
+    name: 'ape:content-security-policy',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler(html) {
+        if (!html.includes(charset)) throw new Error(`index.html must keep ${charset} so the build can add the security policy after it`);
+        return html.replace(charset, `${charset}\n    <meta http-equiv="Content-Security-Policy" content="${CONTENT_SECURITY_POLICY}" />`);
+      },
+    },
+  };
+}
 
 // The live site serves the app as app.html, because the deploy workflow puts
 // the landing page at index.html. Writing app.html here, during the build,
@@ -25,6 +44,7 @@ export default defineConfig({
   base,
   plugins: [
     react(),
+    contentSecurityPolicy(),
     appHtml(),
     VitePWA({
       registerType: 'autoUpdate',

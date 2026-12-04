@@ -40,6 +40,10 @@ The build writes the app page twice, as `index.html` and `app.html` (the `appHtm
 
 The service worker saves `app.html` for offline use and leaves `index.html` out, because on the live site that file is the landing page; saved under the app's revision, an old landing page would keep being served. The PWA `start_url` and the Workbox `navigateFallback` both point at `app.html`, and the fallback only applies to `/app.html`, so the landing page always loads from the network. `app.html` has to exist before the service worker is generated, which is why the build makes it and the workflow only checks for it; a copy made after the build is never saved for offline use.
 
+The build also puts a Content Security Policy in the app page, as a `<meta>` tag right after the charset tag (the `contentSecurityPolicy` plugin in `vite.config.ts`; the policy itself is `src/utils/contentSecurityPolicy.ts`). It lists the only places the page may load scripts, styles and images from and the only servers it may talk to. The dev server does not get it, because hot reload runs inline scripts.
+
+`landing.html` has no policy of its own and shares the app's origin, so any script on it could read the app's storage. Never add an outside script to it.
+
 ## Architecture
 
 ### Component tree and state
@@ -109,6 +113,7 @@ A client shares a Drive folder (`APE Coach Share/Coach - <email>/`) containing `
 - **Colors come from the theme.** Tailwind colors such as `bg-surface` and `text-text-primary` map to CSS variables that `data-theme` on `<html>` switches (`utils/themes.ts`, `src/index.css`). There are eight themes, including light ones, so use the semantic classes instead of hex values.
 - **TypeScript settings.** `verbatimModuleSyntax` requires `import type` for types, and `erasableSyntaxOnly` rules out enums and constructor parameter properties. A leading underscore marks a deliberately unused binding.
 - **Editing a program must not rewrite history.** `saveProgram` and `deleteProgram` call `freezeSessionHistory` first so past sessions keep their exercise names; keep that order.
+- **The live app blocks servers the security policy does not list.** A new outside service, script or image host must be added to `src/utils/contentSecurityPolicy.ts`. Without that it works in `npm run dev` but fails on the live site. `contentSecurityPolicy.test.ts` fails when the code uses an https address the policy does not allow, but it cannot see addresses a library calls on its own, such as Google's sign-in script. Check with `npm run build && npm run preview`. Never add `'unsafe-inline'` or `'unsafe-eval'` to `script-src`.
 - **Commit messages** use a `fix:`, `feat:`, or `refactor:` prefix followed by the user-visible behavior in plain words. The body says what the user saw and what changed.
 
 ## Data safety
