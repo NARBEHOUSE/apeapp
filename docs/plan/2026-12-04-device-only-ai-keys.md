@@ -24,11 +24,11 @@ A person's AI API key is kept only on the device where they add it, locked so th
    - The move: GET the server copy (or, on 404, take a plain-text legacy key), write the device copy first, erase the legacy keys, then DELETE the server copy and mark `done`. A failed DELETE leaves the state absent, so the next load retries it. A failed GET throws, so Settings offers Reconnect.
    - `saveApiKey(key, email)` and `deleteApiKey(email)` work on the device only. If the server has not been cleared yet they set `drop`, so an older server copy is deleted rather than brought back over the user's change.
    - `deleteKeyDatabase()` for clear-all.
-3. `Settings.tsx`: new call signatures, a line under the key field ("Kept only on this device, locked, and never synced or backed up. Add it on each device you use."), and the Reconnect message now says the key is still on the old key server.
+3. `Settings.tsx`: new call signatures, a line under the key field ("Kept only on this device, locked, and never synced or backed up. Add it on each device you use."), and the Reconnect message now says the app couldn't reach the old key server to look for a saved key (it shows for people who never saved one too, so it must not claim a key is there).
 4. `exportImport.ts` `clearAllData` deletes `ape-keys`.
 5. Privacy texts, `CLAUDE.md` and the data map describe the new storage. The privacy texts also disclose the USDA relay, which the "no backend servers" sentences did not.
 
-Left out: changing the Worker itself, and wiping the keys still stored in its KV store for people who never open the app again. That needs the maintainer's Cloudflare login; see Outcome.
+Left out: changing the Worker itself, wiping the keys still stored in its KV store, and removing the move code. Those come after people have moved their keys, in the order given in Outcome, and the Cloudflare part needs the maintainer's login.
 
 ## Data safety
 
@@ -59,7 +59,7 @@ Left out: changing the Worker itself, and wiping the keys still stored in its KV
 - [x] (2026-12-04) Settings wording, privacy texts, `CLAUDE.md`, data map.
 - [x] (2026-12-04) Lint, tests, build, headless run: all passed.
 - [ ] Maintainer reviews the privacy wording and merges.
-- [ ] Maintainer wipes what is left in the Worker's KV store (see Outcome).
+- [ ] Cleanup after the move, in the order given in Outcome.
 
 ## Surprises and discoveries
 
@@ -87,4 +87,10 @@ Left out: changing the Worker itself, and wiping the keys still stored in its KV
 
 ## Outcome
 
-Pending merge. Follow-up for the maintainer: once people have had time to open the updated app (two to four weeks), delete everything left in the Worker's KV store, or the key Worker itself, from the Cloudflare dashboard. Anyone whose key was still there pastes it again.
+Pending merge. Cleanup afterwards, in this order:
+
+1. Wait until the people who had a key on the server have opened the updated app signed in; each move deletes that person's server copy. The KV store's entry list shows who is left (`key:<email>` entries are keys; `epoch:<email>` entries are only sign-out counters).
+2. Remove the move code from `fitness-app/src/utils/apiKeyManager.ts` (the Worker session code, `moveFromServer`, `clearServerCopy` and the `server:` markers) and the Reconnect message in `Settings.tsx`, in a pull request of its own. Anyone whose key was still on the server pastes it again.
+3. Only after that ships, delete the `ape-app-apikeys` Worker and its KV namespace in the Cloudflare dashboard.
+
+Deleting the Worker before step 2 would break devices that have not moved yet: Cloudflare's error page for a deleted Worker has no CORS headers, so the browser cannot read it, the move fails, and Settings keeps showing Reconnect. Wiping only the KV entries never breaks the app, because the Worker then answers 404 and the app records that nothing is left; anyone whose key was still there pastes it again.

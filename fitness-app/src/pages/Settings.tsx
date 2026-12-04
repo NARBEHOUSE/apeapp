@@ -1554,7 +1554,7 @@ export function Settings({ profile, onUpdateProfile, onSetMacroTargetHistory, pr
               {keyLoadError && !claudeKey.trim() && googleSignedIn && (
                 <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-warning/10 border border-warning/20">
                   <p className="text-[0.6875rem] text-text-secondary">
-                    Your saved key is still on the old key server. Reconnect to move it to this device.
+                    Couldn't reach the old key server to look for your saved key. Reconnect to try again.
                   </p>
                   <button
                     onClick={handleReconnectApiKey}
