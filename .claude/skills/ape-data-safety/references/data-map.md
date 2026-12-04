@@ -34,7 +34,7 @@ Most user records have `by-profile`, `by-date`, and compound profile/date or pro
 - Drive sync, restore, coach sharing, and photo upload: `fitness-app/src/utils/googleDrive.ts`
 - Google authentication state: `fitness-app/src/utils/googleAuth.ts` and `fitness-app/src/contexts/GoogleAuthContext.tsx`
 - Drive load merge (items, fingerprints, conflict rules): `fitness-app/src/utils/syncMerge.ts`; its device-only state and the sync bin, in the separate IndexedDB database `ape-sync`: `fitness-app/src/utils/syncState.ts`
-- AI key detection and storage: `fitness-app/src/utils/apiKeyManager.ts`
+- AI key detection and storage: `fitness-app/src/utils/apiKeyManager.ts` (device-only, in the IndexedDB database `ape-keys`, one entry per Google account) and the lock in `fitness-app/src/utils/deviceKeyLock.ts`
 - Provider requests: `fitness-app/src/utils/aiAdapter.ts`
 
 ## Sensitive and device-specific state
@@ -47,6 +47,8 @@ The Drive serializer currently excludes keys including:
 - `fitos-google-user`
 - `fitos-active-profile`
 - `fitos-last-synced`
+
+The AI API key is not in `fitos-db` or any `fitos-*` key: it lives in the device-only IndexedDB database `ape-keys`, which gather, backup and coach share never read, and `clearAllData` deletes. Keep it that way.
 
 Do not assume this list is complete. Search `fitness-app/src` for API key, token, auth, and `fitos-` whenever adding or changing persisted state. Keep exclusion logic symmetric in export and restore paths.
 

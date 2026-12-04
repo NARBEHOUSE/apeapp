@@ -219,14 +219,14 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
     return () => { cancelled = true; };
   }, [user]);
 
-  // Load the user's API key from the Worker whenever the signed-in user changes.
+  // Load the user's API key whenever the signed-in user changes. It is kept on
+  // this device (see apiKeyManager.ts), so a normal load never touches the
+  // network. Only the one-time move off the old key server does, and only then
+  // is the token getter called. The getter is silent-only: an interactive
+  // Google popup triggered from this background effect (not a click) gets
+  // blocked by browsers anyway, so on failure we just flag it and let the UI
+  // offer a real reconnect button.
   // On sign-out (user === null) the in-memory key is wiped immediately.
-  // loadApiKey only calls the token getter if there's no cached app session yet
-  // (see apiKeyManager.ts) — so on a normal reload this never even reaches
-  // Google. The getter itself is silent-only: an interactive Google popup
-  // triggered from this background effect (not a click) gets blocked by
-  // browsers anyway, so on failure we just flag it and let the UI offer a
-  // real reconnect button.
   useEffect(() => {
     if (!user) {
       clearKeyFromMemory();

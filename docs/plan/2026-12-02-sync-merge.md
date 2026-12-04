@@ -1,6 +1,6 @@
 # Merge Drive's copy item by item instead of overwriting
 
-- **Status:** Shipped; follow-up in review
+- **Status:** Shipped
 - **Started:** 2026-12-02
 - **Pull requests:** #8, #13 (own-upload fix below)
 

@@ -1,11 +1,11 @@
 # Privacy Policy — Aesthetic Physique Enthusiast Application (APE)
 
-**Last updated:** August 10, 2026  
+**Last updated:** December 4, 2026  
 **Developer:** NARBE LLC
 
 ## Overview
 
-Aesthetic Physique Enthusiast Application (APE) is a fitness tracking application that runs entirely in your browser. NARBE LLC does not operate backend servers for this application. All user data is stored locally on your device or in your personal Google Drive account. NARBE LLC does not collect, store, access, or transmit any user data to its own servers.
+Aesthetic Physique Enthusiast Application (APE) is a fitness tracking application that runs in your browser. All user data is stored locally on your device or in your personal Google Drive account, never on NARBE LLC servers. The only NARBE LLC service the app uses is a small relay for food searches (see "Food Lookups" below), which receives only what you search for. NARBE LLC does not collect, store, or access your fitness data.
 
 ## Data Storage
 
@@ -37,9 +37,15 @@ Progress photos shared with a coach are stored as individual files in your Googl
 
 Coaches may back up client data to their own Google Drive for safekeeping. This backup is stored in the coach's personal Drive, not on any NARBE LLC server.
 
-## Third-Party API Keys
+## AI API Keys
 
-The app optionally supports USDA FoodData Central and third-party AI provider integrations (such as Anthropic, OpenAI, OpenRouter, and Google). If you choose to enter API keys for these services, those keys are stored only in your browser's local storage on your device. They are never synced to Google Drive, transmitted to NARBE LLC, or shared with any third party. API calls using these keys are made directly from your browser to the respective service providers.
+If you add an API key from an AI provider (such as Anthropic, OpenAI, OpenRouter, or Google), it is stored only on the device where you add it, encrypted with a key that your browser creates and does not let any website copy out. It is never synced to Google Drive, included in backup files, sent to NARBE LLC, or shared with any third party. AI requests that use it go directly from your browser to that provider. Add your key on each device you use. Signing out keeps it encrypted on that device for your next sign-in; you can remove it at any time in Settings, and deleting all your data removes it too.
+
+Earlier versions of APE kept an encrypted copy of your key on a NARBE LLC key server so it could follow your Google account between devices. The next time you open the app while signed in, it moves that copy onto your device and deletes it from the server.
+
+## Food Lookups
+
+Food searches and barcode lookups use the USDA FoodData Central database through a small relay run by NARBE LLC on Cloudflare, so the app does not need its own USDA key. Only the words you search for, or the barcode you scan, are sent through it, without your account details or any other data. Barcode lookups may also go directly from your browser to Open Food Facts. Results may be kept on your device for a day so repeat searches work offline.
 
 ## AI Features and Your Data
 
@@ -61,7 +67,7 @@ You can delete all your data at any time from within the app (Settings > Data Ma
 
 ## Children's Privacy
 
-APE is not directed at children under the age of 13. We do not knowingly collect personal information from children under 13. Since no data is transmitted to NARBE LLC, no children's data is collected or stored by us.
+APE is not directed at children under the age of 13. We do not knowingly collect personal information from children under 13. Since APE does not send personal information to NARBE LLC, no children's data is collected or stored by us.
 
 ## Changes to This Policy
 

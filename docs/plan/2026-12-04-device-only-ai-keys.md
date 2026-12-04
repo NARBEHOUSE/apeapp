@@ -1,0 +1,90 @@
+# AI keys stay on the device
+
+- **Status:** In progress
+- **Started:** 2026-12-04
+- **Pull requests:** this branch, `fix/ai-key-device-only`
+
+## Purpose
+
+A person's AI API key is kept only on the device where they add it, locked so that a copy of the site's storage does not reveal it, and NARBE LLC no longer holds anyone's key. Before this change an encrypted copy sat on NARBE's key server, locked with a key made from the account's email, so whoever ran the server could have unlocked every key, while the privacy policy said keys never left the device. Friends and community members use the app with keys that bill their own provider accounts, so holding those keys is a liability NARBE does not need.
+
+## Context
+
+- `fitness-app/src/utils/apiKeyManager.ts` holds the key. Every AI feature reads it with `getApiKey()`. Before this change `saveApiKey` encrypted the key with AES-GCM under a PBKDF2 key derived from the Google email, and stored the result through a Cloudflare Worker (`https://ape-app-apikeys.narbehousellc.workers.dev`, source in the gitignored `cloudflare (donotupload to github)/apikeys-worker/worker.js`). The Worker keeps `key:<email>` → `{ encrypted, salt, iv, provider }` in Cloudflare KV. Because the email is both the KV key and the password, anyone with access to the KV store could decrypt every key.
+- To read the key without a Google popup on every load, the client trades a Google access token for a 7-day "session" token from the Worker and keeps it in localStorage (`ape-worker-session`). Anything that can read localStorage therefore had the session token and the email, which is all it takes to fetch and unlock the server copy. So the Worker gave no protection against the usual localStorage risks (a malicious script in the page, a bad browser extension, someone with the unlocked device) and added a second copy on a server.
+- Very old versions kept the key in plain text in localStorage (`ape-user-api-key`, `fitos-claude-key`).
+- `fitness-app/src/contexts/GoogleAuthContext.tsx` calls `loadApiKey(email, silentAccessToken)` when the signed-in user changes; the getter never opens a popup. If loading fails, Settings shows a Reconnect button that calls it again with an interactive sign-in.
+- Constraints: Google tokens last an hour and can only be renewed from a popup during a tap; the maintainer does not want credentials held on a server; `PRIVACY.md`, `fitness-app/src/pages/Privacy.tsx` and `landing.html` must describe what the app does.
+
+## Plan
+
+1. `fitness-app/src/utils/deviceKeyLock.ts`: `lockKey` / `unlockKey`. The lock is an AES-GCM key generated with `extractable: false`, which IndexedDB can store as is: the app can use it, no script can export it. Tests in `deviceKeyLock.test.ts`.
+2. `apiKeyManager.ts`: a device-only IndexedDB database `ape-keys` with one store `kv`: `key:<account>` (the locked key, provider, date) and `server:<account>` (what is left to do on the key server: absent = not checked, `drop` = delete the server copy without bringing it here, `done` = nothing left). `<account>` is the email, trimmed and lower-cased.
+   - `loadApiKey`: device copy → unlock, no network. If the server state is not `done`, delete the server copy in the background. With no device copy: `done` → no key; `drop` → delete the server copy in the background, no key; absent → the one-time move.
+   - The move: GET the server copy (or, on 404, take a plain-text legacy key), write the device copy first, erase the legacy keys, then DELETE the server copy and mark `done`. A failed DELETE leaves the state absent, so the next load retries it. A failed GET throws, so Settings offers Reconnect.
+   - `saveApiKey(key, email)` and `deleteApiKey(email)` work on the device only. If the server has not been cleared yet they set `drop`, so an older server copy is deleted rather than brought back over the user's change.
+   - `deleteKeyDatabase()` for clear-all.
+3. `Settings.tsx`: new call signatures, a line under the key field ("Kept only on this device, locked, and never synced or backed up. Add it on each device you use."), and the Reconnect message now says the key is still on the old key server.
+4. `exportImport.ts` `clearAllData` deletes `ape-keys`.
+5. Privacy texts, `CLAUDE.md` and the data map describe the new storage. The privacy texts also disclose the USDA relay, which the "no backend servers" sentences did not.
+
+Left out: changing the Worker itself, and wiping the keys still stored in its KV store for people who never open the app again. That needs the maintainer's Cloudflare login; see Outcome.
+
+## Data safety
+
+- **What is stored or changed:** new IndexedDB database `ape-keys`, store `kv`, values `{ lock: CryptoKey, iv: Uint8Array, data: ArrayBuffer, provider, savedAt }` and `'drop' | 'done'` markers. The Worker copy is deleted after the move. `ape-worker-session` is dropped after the move.
+- **Lifecycle paths:** types and CRUD in `apiKeyManager.ts`. Profile filtering: the key belongs to a Google account, as before, not to a profile. Backup export and import, Drive gather and restore, coach share: never included; they only read `fitos-db` and `fitos-*` keys. Clear-profile: untouched. Clear-all: deletes `ape-keys`. Sign-out: clears the key from memory and keeps the locked copy for the next sign-in to that account.
+- **Existing data:** each account's server copy moves to the first device that opens the app signed in, and is deleted from the server. Other devices of the same account then find nothing on the server and the person adds their key there. Plain-text legacy keys move too and are erased.
+- **Undo:** reverting this change makes devices look for keys on the Worker again, where moved keys are gone, so people re-enter their keys. Device copies in `ape-keys` would sit unused.
+
+## Validation
+
+- From `fitness-app/`: `npm run lint` (no new errors), `npm test` (includes `deviceKeyLock.test.ts`), `npm run build`.
+- Headless browser run against `npm run dev`, with a fake key server holding copies in the old format (synthetic keys and emails), calling the real module and the real app:
+  - move off the server: key loads, server copy deleted, device copy locked and not exportable, session dropped;
+  - later loads with the key server unreachable: key loads, no request made;
+  - no copy of the key in localStorage or readable in the device record;
+  - sign-out and sign-in again: key back without network;
+  - remove, save, legacy plain-text key, no key anywhere (checked once only);
+  - key server down during the move (error, Reconnect works), DELETE failing after the move (next load finishes it);
+  - key replaced or removed before the move: the old server copy is deleted and never restored;
+  - another account on the same device gets nothing; clear-all deletes `ape-keys`;
+  - full app, signed-in user whose key is on the server: the key moves by itself, Settings shows it with the new note, a reload makes no key-server request, and neither the Drive upload nor a backup file contains the key.
+- By hand after release: open the app signed in on one device, check Settings → API Keys shows the key, use an AI feature; on a second device, paste the key once.
+
+## Progress
+
+- [x] (2026-12-04) Lock module and tests.
+- [x] (2026-12-04) Device store, move, save, remove, clear-all.
+- [x] (2026-12-04) Settings wording, privacy texts, `CLAUDE.md`, data map.
+- [x] (2026-12-04) Lint, tests, build, headless run: all passed.
+- [ ] Maintainer reviews the privacy wording and merges.
+- [ ] Maintainer wipes what is left in the Worker's KV store (see Outcome).
+
+## Surprises and discoveries
+
+- **Observed:** the server copy could be unlocked by whoever runs the Worker.
+  **Evidence:** before this change, `deriveAesKey(userId, salt)` in `fitness-app/src/utils/apiKeyManager.ts` used the email as the PBKDF2 password, and `worker.js` stores the salt and IV next to the ciphertext under `key:${userId}`.
+- **Observed:** the privacy texts said APE has no backend servers, but food search goes through NARBE's USDA relay.
+  **Evidence:** `fitness-app/src/utils/usda.ts` line 1, `PROXY_URL`; `PRIVACY.md` "Overview" before this change.
+- **Observed:** sign-out and "Delete all data" left the server copy in place; only removing the key in Settings deleted it.
+  **Evidence:** before this change, `clearKeyFromMemory` said so in its comment, and `deleteApiKey` had one caller, `Settings.tsx`.
+
+## Decision log
+
+- **Decision:** keep keys only on each device, locked with a non-extractable browser key.
+  **Why:** removes NARBE's copy and the liability with it, makes the privacy policy true, and is at least as strong on the device as the Worker setup was.
+  **Ruled out:** keeping the server copy but storing the unlocking key in each person's Google Drive (more work, and a new device needs a Google connection before AI works); changing only the wording (the policy would have to say NARBE could read keys).
+  **Date, who:** 2026-12-04, maintainer.
+- **Decision:** signing out keeps the locked key on the device.
+  **Why:** providers show a key only once; erasing it on sign-out would make people create new keys after an ordinary sign-out. Removing it in Settings or clearing all data erases it.
+  **Ruled out:** erasing on sign-out.
+  **Date, who:** 2026-12-04, Claude for the maintainer.
+- **Decision:** delete the server copy right after the move, without bumping the Worker's session epoch.
+  **Why:** the copy is no longer needed once it is on the device. Bumping the epoch would end other devices' sessions and make them show Reconnect just to learn the server is empty.
+  **Ruled out:** leaving the copy for other devices to fetch (keeps NARBE holding keys).
+  **Date, who:** 2026-12-04, Claude for the maintainer.
+
+## Outcome
+
+Pending merge. Follow-up for the maintainer: once people have had time to open the updated app (two to four weeks), delete everything left in the Worker's KV store, or the key Worker itself, from the Cloudflare dashboard. Anyone whose key was still there pastes it again.

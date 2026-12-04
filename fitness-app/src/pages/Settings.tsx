@@ -37,7 +37,7 @@ import {
 import type { Profile, BodyStats, FitnessGoal, ActivityLevel, Gender, MacroTargetHistoryEntry } from '../types';
 import { useGoogleAuth, type SyncBinItem } from '../contexts/GoogleAuthContext';
 import { useLocalBackup } from '../contexts/useLocalBackup';
-import { hasCoachScope, requestCoachAccess, requireAccessToken } from '../utils/googleAuth';
+import { hasCoachScope, requestCoachAccess } from '../utils/googleAuth';
 import { nextReconnectAt } from '../utils/syncSchedule';
 import { useCoach } from '../hooks/useCoach';
 import { ClientView } from '../components/coach/ClientView';
@@ -142,7 +142,7 @@ export function Settings({ profile, onUpdateProfile, onSetMacroTargetHistory, pr
   const [claudeKey, setClaudeKey] = useState(() => getApiKey());
   const claudeEnabled = !!claudeKey.trim();
 
-  // Once the Worker has responded on page load, populate the key field if it was empty.
+  // Once the key has loaded on page load, populate the key field if it was empty.
   const [sessionDiagError, setSessionDiagError] = useState<string | null>(null);
   useEffect(() => {
     if (keyLoaded) {
@@ -714,9 +714,9 @@ export function Settings({ profile, onUpdateProfile, onSetMacroTargetHistory, pr
     if (!googleUser?.email) return false;
     try {
       if (claudeKey.trim()) {
-        await saveApiKey(claudeKey.trim(), googleUser.email, requireAccessToken);
+        await saveApiKey(claudeKey.trim(), googleUser.email);
       } else {
-        await deleteApiKey(googleUser.email, requireAccessToken);
+        await deleteApiKey(googleUser.email);
       }
       setClaudeError(null);
       return true;
@@ -1548,10 +1548,13 @@ export function Settings({ profile, onUpdateProfile, onSetMacroTargetHistory, pr
                   </span>
                 )}
               </div>
+              <p className="text-[0.6875rem] text-text-muted">
+                Kept only on this device, locked, and never synced or backed up. Add it on each device you use.
+              </p>
               {keyLoadError && !claudeKey.trim() && googleSignedIn && (
                 <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-warning/10 border border-warning/20">
                   <p className="text-[0.6875rem] text-text-secondary">
-                    Couldn't reload your saved key automatically — it's still safe in your account.
+                    Your saved key is still on the old key server. Reconnect to move it to this device.
                   </p>
                   <button
                     onClick={handleReconnectApiKey}
