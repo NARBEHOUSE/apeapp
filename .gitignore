@@ -17,10 +17,11 @@ _themecheck.css
 cloudflare (donotupload to github)/
 MF exports/
 
-# Claude Code: .claude/skills and shared settings are tracked; these are per-machine
-.claude/settings.local.json
-.claude/data/
-.claude/worktrees/
+# Kept on this computer, not published: AI-tool instructions and settings, change plans and the original brief.
+/CLAUDE.md
+/.claude/
+/docs/plan/
+/FITNESS_APP_BRIEF.md
 
 # Editor / OS
 .vscode/*

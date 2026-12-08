@@ -19,10 +19,6 @@ The app is a PWA (a web app you can install from the browser). No account is nee
 | [`landing.html`](landing.html) | The landing page. It becomes the site's `index.html` when the site is published. |
 | [`images/`](images) | Logo files. The deploy copies them into the published site. |
 | [`.github/workflows/`](.github/workflows) | `ci.yml` checks pull requests. `deploy.yml` publishes the site. |
-| [`CLAUDE.md`](CLAUDE.md) | Guidance for Claude Code, and the developer guide: commands, deployment, architecture, conventions and data-safety rules. |
-| [`.claude/skills/`](.claude/skills) | Two project skills for Claude Code: working rules for feature work and for data safety. |
-| [`docs/plan/`](docs/plan) | Exec plans: the working document for each large change. |
-| [`FITNESS_APP_BRIEF.md`](FITNESS_APP_BRIEF.md) | The original build brief, from when the app was called FitOS. It is history, not a current spec. |
 | [`PRIVACY.md`](PRIVACY.md) | The privacy policy. |
 | [`LICENSE`](LICENSE) | The license terms. |
 
@@ -53,10 +49,8 @@ The build writes the app as both `index.html` and `app.html`, and the deploy the
 
 ## Working on it
 
-- Read [`CLAUDE.md`](CLAUDE.md) first. It explains how the app stores data, how Drive sync works, and the conventions that cause bugs when missed.
-- There is no server copy of user data to fall back on. A change to stored data, backups or sync must keep existing data readable. The rules are in the "Data safety" section of `CLAUDE.md`.
+- There is no server copy of user data to fall back on. A change to stored data, backups or sync must keep existing data readable.
 - A pull request runs `npm run build` and `npm run lint`, so run both first. Lint passes because the errors that already existed are recorded in [`fitness-app/eslint-suppressions.json`](fitness-app/eslint-suppressions.json). A new error fails. Fixing a recorded error also fails until you run `npx eslint . --prune-suppressions` and commit the smaller file.
-- A large change gets a written plan. [`docs/plan/README.md`](docs/plan/README.md) says when to write one and how.
 - Commit messages start with a prefix such as `fix:`, `feat:` or `refactor:`, followed by the user-visible behavior in plain words.
 - By submitting a contribution you grant the copyright holder a perpetual, worldwide, non-exclusive, royalty-free, irrevocable license to use, reproduce, modify, distribute and sublicense it as part of the software. Clause 6 of the [`LICENSE`](LICENSE) has the full wording.
 

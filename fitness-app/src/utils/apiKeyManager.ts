@@ -11,7 +11,9 @@
 // Until 2026-12 the key was kept on NARBE's key server (a Cloudflare Worker),
 // locked with a key made from the account's email. Those copies were moved onto
 // devices and deleted, and the app no longer contacts that server. Do not store
-// keys on a server again; docs/plan/2026-12-04-device-only-ai-keys.md says why.
+// keys on a server again: a server copy is a liability for NARBE, the privacy
+// policy promises keys stay on the device, and the device lock is at least as
+// strong as the server setup was.
 
 import { openDB, deleteDB, type DBSchema, type IDBPDatabase } from 'idb';
 import { lockKey, unlockKey, type LockedKey } from './deviceKeyLock';
