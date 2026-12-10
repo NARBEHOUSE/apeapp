@@ -32,7 +32,7 @@ import { NumberField } from '../shared/NumberField';
 import { ConfirmDialog } from '../shared/ConfirmDialog';
 import { Modal } from '../shared/Modal';
 import { ColorPicker, getRandomColor } from '../shared/ColorPicker';
-import { buildDayFromWorkout, workoutDayOf, muscleFocus, exerciseCount } from '../../utils/workoutLibrary';
+import { buildDayFromWorkout, workoutDayOf, muscleFocus, exerciseCount, dayBadge } from '../../utils/workoutLibrary';
 import { ProgressionEditor } from './ProgressionEditor';
 import { SetSchemeEditor } from './SetSchemeEditor';
 import {
@@ -707,6 +707,8 @@ function DayEditor({
 }) {
   const [expanded, setExpanded] = useState(singleDay);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  // The same badge workout history shows for sessions of this day.
+  const badge = dayBadge(day, singleDay, dayIndex);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
@@ -735,9 +737,9 @@ function DayEditor({
       >
         <div
           className="w-8 h-8 rounded-lg flex items-center justify-center text-white text-xs font-bold flex-shrink-0"
-          style={{ backgroundColor: day.accent || '#e8572a' }}
+          style={{ backgroundColor: badge.accent }}
         >
-          {singleDay ? (day.tag?.slice(0, 2) || 'W') : (day.label?.slice(0, 2) || `D${dayIndex + 1}`)}
+          {badge.label}
         </div>
         <div className="flex-1 min-w-0">
           <span className="font-semibold text-sm truncate block">

@@ -151,13 +151,40 @@ export function blankWorkout(): Program {
   return buildWorkoutFromExercises('New Workout', []);
 }
 
+export interface Badge {
+  label: string;
+  accent: string;
+}
+
+const DEFAULT_BADGE_ACCENT = '#e8572a';
+
+/**
+ * The badge a library day wears: the one the user sees, and colours, in the editor. A
+ * standalone workout has no place in a rotation, so it is badged by its tag; a program
+ * day by its label, or failing that its position.
+ */
+export function dayBadge(
+  day: Pick<WorkoutDay, 'label' | 'tag' | 'accent'>,
+  standalone: boolean,
+  index: number,
+): Badge {
+  const text = standalone ? day.tag?.trim() || 'W' : day.label?.trim() || `D${index + 1}`;
+  return { label: text.slice(0, 2), accent: day.accent || DEFAULT_BADGE_ACCENT };
+}
+
+/** The badge of a day as it sits in its library entry. */
+export function entryDayBadge(entry: Program, day: WorkoutDay): Badge {
+  return dayBadge(day, isSavedWorkout(entry), entry.days.findIndex((d) => d.id === day.id));
+}
+
 /** How a day of a library entry should be remembered once it has been trained. */
 export function dayIdentityOf(entry: Program, day: WorkoutDay): PerformedWorkoutIdentity {
+  const badge = entryDayBadge(entry, day);
   return {
     title: day.title || day.tag || entry.name,
     tag: day.tag || '',
-    label: day.label || '',
-    accent: day.accent || '',
+    label: badge.label,
+    accent: badge.accent,
     programName: entry.name,
   };
 }
@@ -197,14 +224,24 @@ export function sessionTag(session: WorkoutSession, day?: { tag?: string }): str
   return session.performedAs?.tag || day?.tag || '';
 }
 
-/** Badge text and colour: an explicit badge the user set wins over the historical one. */
+/**
+ * Badge text and colour for a logged session.
+ *
+ * A badge set on the session itself wins. Otherwise the session wears the badge its
+ * workout has in the library now (`current`, from `entryDayBadge`), so recolouring or
+ * relabelling a workout carries through to the sessions already done under it: the badge
+ * is how the user tells their workouts apart in history, and it has to match the one they
+ * assigned. This is the one exception to history being a record. Once the day has left
+ * the library (deleted, or swapped out of its program) the badge recorded when the
+ * session was done takes over, so the badge never disappears.
+ */
 export function sessionBadge(
-  session: WorkoutSession,
-  day?: { label?: string; accent?: string },
-): { label: string; accent: string } {
+  session: Pick<WorkoutSession, 'label' | 'accent' | 'performedAs'>,
+  current?: Badge,
+): Badge {
   return {
-    label: (session.label || session.performedAs?.label || day?.label || 'W').slice(0, 2),
-    accent: session.accent || session.performedAs?.accent || day?.accent || '#e8572a',
+    label: (session.label || current?.label || session.performedAs?.label || 'W').slice(0, 2),
+    accent: session.accent || current?.accent || session.performedAs?.accent || DEFAULT_BADGE_ACCENT,
   };
 }
 

@@ -22,6 +22,7 @@ import {
   sessionTitle,
   sessionTag,
   sessionBadge,
+  entryDayBadge,
 } from '../../utils/workoutLibrary';
 import {
   accumulateMuscleSets,
@@ -100,7 +101,8 @@ function SessionCard({
 
   // What the workout was called when it was done — not what the library calls it today.
   const displayTitle = sessionTitle(session, day, program);
-  const badge = sessionBadge(session, day);
+  // The badge is the exception: it follows the workout's badge in the library.
+  const badge = sessionBadge(session, program && day ? entryDayBadge(program, day) : undefined);
 
   const dateStr = new Date(session.date + 'T00:00:00').toLocaleDateString('en-US', {
     weekday: 'short',
